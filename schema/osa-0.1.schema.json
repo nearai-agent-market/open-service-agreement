@@ -1,0 +1,378 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mykola-antokhov/osa/main/schema/osa-0.1.schema.json",
+  "title": "OSA 0.1 (working draft)",
+  "description": "One OSA document: Terms, a Charge or an Event. The record around a document and the manifest of private content are in $defs.",
+  "oneOf": [
+    { "$ref": "#/$defs/terms" },
+    { "$ref": "#/$defs/charge" },
+    { "$ref": "#/$defs/event" }
+  ],
+  "$defs": {
+    "moment": {
+      "description": "RFC 3339 date and time in UTC, whole seconds.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "period": {
+      "description": "A length of time: one unit and a count.",
+      "type": "object",
+      "properties": {
+        "unit": { "enum": ["second", "minute", "hour", "day", "week", "month", "year"] },
+        "count": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["unit", "count"],
+      "additionalProperties": false
+    },
+    "amount": {
+      "description": "Money as a whole number of the smallest unit of the asset.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "hash": {
+      "description": "SHA-256 in lower-case hex.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "public_key": {
+      "description": "Ed25519 public key: the prefix and 32 bytes in base58.",
+      "type": "string",
+      "pattern": "^ed25519:[1-9A-HJ-NP-Za-km-z]{32,44}$"
+    },
+    "signature": {
+      "description": "Ed25519 signature: the prefix and 64 bytes in base58.",
+      "type": "string",
+      "pattern": "^ed25519:[1-9A-HJ-NP-Za-km-z]{64,88}$"
+    },
+    "party": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "public_key": { "$ref": "#/$defs/public_key" }
+      },
+      "required": ["id", "public_key"],
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "total_cap": { "$ref": "#/$defs/amount" },
+        "charge_cap": { "$ref": "#/$defs/amount" },
+        "period_caps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "period": { "$ref": "#/$defs/period" },
+              "amount": { "$ref": "#/$defs/amount" }
+            },
+            "required": ["period", "amount"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "settle": {
+      "type": "object",
+      "properties": {
+        "mode": { "enum": ["acceptance", "statement"] },
+        "acceptance_period": { "$ref": "#/$defs/period" },
+        "statement_period": { "$ref": "#/$defs/period" },
+        "on_silence": { "enum": ["accept", "reject"] }
+      },
+      "required": ["mode", "acceptance_period", "on_silence"],
+      "additionalProperties": false,
+      "if": { "properties": { "mode": { "const": "acceptance" } } },
+      "then": { "not": { "required": ["statement_period"] } }
+    },
+    "rate": {
+      "type": "object",
+      "properties": {
+        "service": { "type": "string", "minLength": 1 },
+        "unit": { "type": "string", "minLength": 1 },
+        "fixed_price": { "$ref": "#/$defs/amount" },
+        "max_price": { "$ref": "#/$defs/amount" },
+        "schedule_rrule": { "type": "string", "minLength": 1 },
+        "delivery_period": { "$ref": "#/$defs/period" },
+        "limits": { "$ref": "#/$defs/limits" },
+        "settle": { "$ref": "#/$defs/settle" }
+      },
+      "required": ["service", "unit", "settle"],
+      "oneOf": [
+        { "required": ["fixed_price"] },
+        { "required": ["max_price"] }
+      ],
+      "additionalProperties": false
+    },
+    "terms": {
+      "type": "object",
+      "properties": {
+        "spec": { "const": "osa" },
+        "spec_version": { "const": "0.1" },
+        "type": { "const": "terms" },
+        "agreement_id": { "$ref": "#/$defs/uuid" },
+        "version": { "type": "integer", "minimum": 1 },
+        "previous_hash": { "$ref": "#/$defs/hash" },
+        "offer_expires_at": { "$ref": "#/$defs/moment" },
+        "effective_at": { "$ref": "#/$defs/moment" },
+        "parties": {
+          "type": "object",
+          "properties": {
+            "client": { "$ref": "#/$defs/party" },
+            "provider": { "$ref": "#/$defs/party" }
+          },
+          "required": ["client", "provider"],
+          "additionalProperties": false
+        },
+        "brief_hash": { "$ref": "#/$defs/hash" },
+        "asset": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string", "minLength": 1 },
+            "decimals": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["id", "decimals"],
+          "additionalProperties": false
+        },
+        "rates": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/rate" }
+        },
+        "limits": {
+          "$ref": "#/$defs/limits",
+          "anyOf": [
+            { "required": ["total_cap"] },
+            { "required": ["period_caps"] }
+          ]
+        },
+        "term": {
+          "type": "object",
+          "properties": {
+            "starts_at": { "$ref": "#/$defs/moment" },
+            "ends_at": { "$ref": "#/$defs/moment" },
+            "timezone": { "type": "string", "minLength": 1 },
+            "notice_period": { "$ref": "#/$defs/period" },
+            "dormancy_period": { "$ref": "#/$defs/period" }
+          },
+          "required": ["starts_at", "timezone", "notice_period", "dormancy_period"],
+          "additionalProperties": false
+        },
+        "dispute": {
+          "type": "object",
+          "properties": {
+            "arbiter": { "$ref": "#/$defs/party" },
+            "rules_hash": { "$ref": "#/$defs/hash" },
+            "response_period": { "$ref": "#/$defs/period" },
+            "decision_period": { "$ref": "#/$defs/period" },
+            "on_no_decision": { "enum": ["accept", "reject"] }
+          },
+          "required": ["arbiter", "response_period", "decision_period", "on_no_decision"],
+          "additionalProperties": false
+        },
+        "registry": { "$ref": "#/$defs/party" },
+        "extensions": { "type": "object" }
+      },
+      "required": [
+        "spec",
+        "spec_version",
+        "type",
+        "agreement_id",
+        "version",
+        "offer_expires_at",
+        "effective_at",
+        "parties",
+        "brief_hash",
+        "asset",
+        "rates",
+        "limits",
+        "term",
+        "registry",
+        "extensions"
+      ],
+      "additionalProperties": false,
+      "if": { "properties": { "version": { "const": 1 } } },
+      "then": { "not": { "required": ["previous_hash"] } },
+      "else": { "required": ["previous_hash"] }
+    },
+    "charge": {
+      "type": "object",
+      "properties": {
+        "spec": { "const": "osa" },
+        "spec_version": { "const": "0.1" },
+        "type": { "const": "charge" },
+        "agreement_id": { "$ref": "#/$defs/uuid" },
+        "charge_id": { "$ref": "#/$defs/uuid" },
+        "terms_hash": { "$ref": "#/$defs/hash" },
+        "service": { "type": "string", "minLength": 1 },
+        "quantity": { "type": "integer", "minimum": 1 },
+        "amount": { "$ref": "#/$defs/amount" },
+        "scheduled_at": { "$ref": "#/$defs/moment" },
+        "event_hash": { "$ref": "#/$defs/hash" },
+        "delivery_hash": { "$ref": "#/$defs/hash" },
+        "issued_at": { "$ref": "#/$defs/moment" },
+        "extensions": { "type": "object" }
+      },
+      "required": [
+        "spec",
+        "spec_version",
+        "type",
+        "agreement_id",
+        "charge_id",
+        "terms_hash",
+        "service",
+        "quantity",
+        "amount",
+        "delivery_hash",
+        "issued_at",
+        "extensions"
+      ],
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "properties": {
+        "spec": { "const": "osa" },
+        "spec_version": { "const": "0.1" },
+        "type": { "const": "event" },
+        "agreement_id": { "$ref": "#/$defs/uuid" },
+        "event_id": { "$ref": "#/$defs/uuid" },
+        "terms_hash": { "$ref": "#/$defs/hash" },
+        "kind": { "enum": ["open", "accept", "contest", "decide", "cancel", "end", "note"] },
+        "issued_by": { "enum": ["client", "provider", "arbiter"] },
+        "issued_at": { "$ref": "#/$defs/moment" },
+        "charge_hash": { "$ref": "#/$defs/hash" },
+        "event_hash": { "$ref": "#/$defs/hash" },
+        "service": { "type": "string", "minLength": 1 },
+        "amount": { "$ref": "#/$defs/amount" },
+        "body_hash": { "$ref": "#/$defs/hash" },
+        "extensions": { "type": "object" }
+      },
+      "required": [
+        "spec",
+        "spec_version",
+        "type",
+        "agreement_id",
+        "event_id",
+        "terms_hash",
+        "kind",
+        "issued_by",
+        "issued_at",
+        "extensions"
+      ],
+      "additionalProperties": false,
+      "not": { "required": ["charge_hash", "event_hash"] },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "open" } } },
+          "then": {
+            "properties": { "issued_by": { "const": "provider" } },
+            "required": ["service"]
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "accept" } } },
+          "then": { "properties": { "issued_by": { "const": "client" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "contest" } } },
+          "then": {
+            "properties": { "issued_by": { "enum": ["client", "provider"] } },
+            "required": ["body_hash"]
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "decide" } } },
+          "then": {
+            "properties": { "issued_by": { "const": "arbiter" } },
+            "required": ["event_hash", "amount", "body_hash"]
+          },
+          "else": { "not": { "required": ["amount"] } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "cancel" } } },
+          "then": {
+            "properties": { "issued_by": { "const": "provider" } },
+            "oneOf": [
+              { "required": ["charge_hash"] },
+              { "required": ["event_hash"] }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "end" } } },
+          "then": { "properties": { "issued_by": { "enum": ["client", "provider"] } } }
+        }
+      ]
+    },
+    "record": {
+      "description": "A document with its hash, the signatures of its authors and the registration by the registry.",
+      "type": "object",
+      "properties": {
+        "document": {
+          "oneOf": [
+            { "$ref": "#/$defs/terms" },
+            { "$ref": "#/$defs/charge" },
+            { "$ref": "#/$defs/event" }
+          ]
+        },
+        "hash": { "$ref": "#/$defs/hash" },
+        "signatures": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "role": { "enum": ["client", "provider", "arbiter"] },
+              "signature": { "$ref": "#/$defs/signature" }
+            },
+            "required": ["role", "signature"],
+            "additionalProperties": false
+          }
+        },
+        "registration": {
+          "type": "object",
+          "properties": {
+            "registered_at": { "$ref": "#/$defs/moment" },
+            "signature": { "$ref": "#/$defs/signature" }
+          },
+          "required": ["registered_at", "signature"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["document", "hash", "signatures"],
+      "additionalProperties": false
+    },
+    "manifest": {
+      "description": "Private content that a document names by its hash: a brief, a delivery or the body of an event.",
+      "type": "object",
+      "properties": {
+        "salt": { "type": "string", "pattern": "^[0-9a-f]{32,}$" },
+        "title": { "type": "string" },
+        "text": { "type": "string" },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "media_type": { "type": "string", "minLength": 1 },
+              "size": { "type": "integer", "minimum": 0 },
+              "hash": { "$ref": "#/$defs/hash" }
+            },
+            "required": ["name", "media_type", "size", "hash"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["salt", "text", "files"],
+      "additionalProperties": false
+    }
+  }
+}
