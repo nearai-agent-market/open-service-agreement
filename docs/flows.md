@@ -159,7 +159,7 @@ sequenceDiagram
     P->>R: Charge of 15 USDC with delivery_hash
     Note over R: registers the Charge, Tue 13:40:05
     R->>C: Charge and the delivery for review
-    rect rgb(245, 245, 245)
+    rect rgba(128, 128, 128, 0.15)
         Note over C,A: Dispute
         C->>R: Event contest with body_hash - 4 of the 10 pages are missing
         Note over R: registers the Event, Wed 09:20:14<br/>the answer is due Fri 09:20:14<br/>outside OSA - the 15 USDC stay in escrow
