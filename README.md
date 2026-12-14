@@ -6,7 +6,7 @@ OSA is an open format for a service agreement between a client and a provider, w
 - **work paid by the unit**: 0.40 USDC for each translated message;
 - **work under limits**: no more than 100 USDC a month, no more than 300 USDC in total.
 
-> **Status: working draft 0.1.** The format is not stable and can change in a way that breaks existing documents. Do not use it for agreements that move real money. The [open issues](spec/osa-0.1.md#12-open-issues) are part of the draft.
+> **Status: working draft 0.1.** The format is not stable and can change in a way that breaks existing documents. The [open issues](spec/osa-0.1.md#12-open-issues) are part of the draft.
 
 ## The idea
 
