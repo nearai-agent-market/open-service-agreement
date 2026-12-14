@@ -4,7 +4,7 @@
 
 Editor: Mykola Antokhov
 
-> **Status.** This is a working draft. It is not stable. Names, fields and rules can change in a way that breaks documents made under this text. Do not use it for agreements that move real money. [Section 12](#12-open-issues) lists the points that are still open.
+> **Status.** This is a working draft. It is not stable. Names, fields and rules can change in a way that breaks documents made under this text. [Section 12](#12-open-issues) lists the points that are still open.
 
 ## Contents
 
