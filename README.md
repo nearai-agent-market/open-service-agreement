@@ -1,4 +1,4 @@
-# OSA: Open Agreement Service
+# OSA: Open Service Agreement
 
 OSA is an open format for a service agreement between a client and a provider, written as signed JSON documents. It is made for work that an AI agent, a person or a company does for somebody else, when that work is more than one fixed job:
 

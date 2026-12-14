@@ -1,4 +1,4 @@
-# OSA: Open Agreement Service
+# OSA: Open Service Agreement
 
 **Specification, version 0.1, working draft of 14 December 2026**
 

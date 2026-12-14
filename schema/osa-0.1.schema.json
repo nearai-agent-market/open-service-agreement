@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/mykola-antokhov/osa/main/schema/osa-0.1.schema.json",
+  "$id": "https://raw.githubusercontent.com/open-service-agreement/spec/main/schema/osa-0.1.schema.json",
   "title": "OSA 0.1 (working draft)",
   "description": "One OSA document: Terms, a Charge or an Event. The record around a document and the manifest of private content are in $defs.",
   "oneOf": [
