@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 import build_example as build
@@ -37,9 +38,6 @@ DORMANCY_DEADLINE = "2027-01-18T08:00:00Z"
 MONDAY_1 = "2027-01-11T08:00:00Z"
 MONDAY_2 = "2027-01-18T08:00:00Z"
 
-
-# The order of the base point of Ed25519 (RFC 8032, section 5.1).
-BASE_POINT_ORDER = 2**252 + 27742317777372353535851937790883648493
 
 
 def encode_point(point: osa.Point) -> bytes:
@@ -68,7 +66,7 @@ def small_order_points() -> dict[int, list[osa.Point]]:
         point = osa.decode_point(y.to_bytes(32, "little"))
         if point is None:
             continue
-        result = osa.multiply_point(point, BASE_POINT_ORDER)
+        result = osa.multiply_point(point, osa.BASE_POINT_ORDER)
         if osa.multiply_point(result, 4) != osa.NEUTRAL_POINT:
             break
     else:
@@ -78,6 +76,56 @@ def small_order_points() -> dict[int, list[osa.Point]]:
         multiple = osa.multiply_point(result, times)
         points.setdefault(order_of(multiple), []).append(multiple)
     return points
+
+
+def base_point() -> osa.Point:
+    """The base point of Ed25519 (RFC 8032, section 5.1): the point with y = 4/5 and an even x."""
+    y = 4 * pow(5, -1, osa.FIELD_PRIME) % osa.FIELD_PRIME
+    return osa.decode_point(y.to_bytes(32, "little"))
+
+
+def secret_number(private_key: Ed25519PrivateKey) -> int:
+    """The number that gives the public key from the base point (RFC 8032, section 5.1.5)."""
+    seed = private_key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
+    return int.from_bytes(hashlib.sha512(seed).digest()[:32], "little") & (2**254 - 8) | 2**254
+
+
+def hash_number(point_r: bytes, key: bytes, message: bytes) -> int:
+    """The number k of a signature (RFC 8032, section 5.1.7): the SHA-512 hash of R, of the key and of the message."""
+    return int.from_bytes(hashlib.sha512(point_r + key + message).digest(), "little") % osa.BASE_POINT_ORDER
+
+
+def signature_by_hand(private_key: Ed25519PrivateKey, message: bytes, point_r: bytes, times: int, key: bytes | None = None) -> bytes:
+    """A signature that the holder of a private key makes with a point R of its choice.
+
+    `times` says how many times the base point is in that R. `key` is the public key that the
+    signature is for, when it is not the key that the library gives. S is `times` plus k times the
+    secret number, so a part of R or of the key that has small order is not in S.
+    """
+    key = key or osa.b58decode(osa.public_key_text(private_key))
+    number_s = (times + hash_number(point_r, key, message) * secret_number(private_key)) % osa.BASE_POINT_ORDER
+    return point_r + number_s.to_bytes(32, "little")
+
+
+def equation_times_8_is_true(key: bytes, message: bytes, signature: bytes) -> bool:
+    """The form of the equation of a signature that has the factor 8 on each side (RFC 8032, section 5.1.7). A library can check this form."""
+    point_r, number_s = signature[:32], int.from_bytes(signature[32:], "little")
+    right = osa.add_points(osa.decode_point(point_r), osa.multiply_point(osa.decode_point(key), hash_number(point_r, key, message)))
+    return osa.multiply_point(base_point(), 8 * number_s) == osa.multiply_point(right, 8)
+
+
+# How many times the base point is in the point R of a signature that a test makes by hand.
+TIMES_IN_R = 7 * 2**200 + 5
+
+
+def signature_for_one_form_of_the_equation(private_key: Ed25519PrivateKey, message: bytes) -> str:
+    """A signature in base58 whose point R is a multiple of the base point plus a point of the order 8.
+
+    The equation with the factor 8 is true for it, and the equation with no factor is not. Thus
+    one library accepts it and a different library refuses it.
+    """
+    point_r = osa.add_points(osa.multiply_point(base_point(), TIMES_IN_R), small_order_points()[8][0])
+    return osa.b58encode(signature_by_hand(private_key, message, encode_point(point_r), TIMES_IN_R))
 
 
 LAYER_METHOD = "example.com/test"
@@ -677,11 +725,7 @@ class Records(Case):
 
 
 class Keys(Case):
-    """The key rule of the method `ed25519` (methods/ed25519.md): a public key is a point of the curve, and the point does not have small order."""
-
-    def base_point(self) -> osa.Point:
-        y = 4 * pow(5, -1, osa.FIELD_PRIME) % osa.FIELD_PRIME
-        return osa.decode_point(y.to_bytes(32, "little"))
+    """The key rule of the method `ed25519` (methods/ed25519.md): a public key is a point of the curve, and the point has the order of the base point."""
 
     def assertOnCurve(self, point: osa.Point) -> None:
         x, y = point
@@ -693,11 +737,11 @@ class Keys(Case):
         self.assertIn(text, str(caught.exception))
 
     def test_the_base_point_times_its_order_is_the_neutral_element(self) -> None:
-        base = self.base_point()
+        base = base_point()
         self.assertOnCurve(base)
         self.assertEqual(base[0] % 2, 0)
-        self.assertEqual(osa.multiply_point(base, BASE_POINT_ORDER), osa.NEUTRAL_POINT)
-        before = osa.multiply_point(base, BASE_POINT_ORDER - 1)
+        self.assertEqual(osa.multiply_point(base, osa.BASE_POINT_ORDER), osa.NEUTRAL_POINT)
+        before = osa.multiply_point(base, osa.BASE_POINT_ORDER - 1)
         self.assertNotEqual(before, osa.NEUTRAL_POINT)
         self.assertEqual(osa.add_points(before, base), osa.NEUTRAL_POINT)
         self.assertEqual(osa.multiply_point(base, 0), osa.NEUTRAL_POINT)
@@ -706,11 +750,9 @@ class Keys(Case):
     def test_the_arithmetic_gives_the_public_key_of_the_library(self) -> None:
         # RFC 8032, section 5.1.5: the public key is the base point times a number made from the private key.
         for name in ("one", "two", "three"):
-            seed = hashlib.sha256(f"key arithmetic/{name}".encode()).digest()
-            digest = hashlib.sha512(seed).digest()
-            number = int.from_bytes(digest[:32], "little") & (2**254 - 8) | 2**254
-            public_key = key_text(encode_point(osa.multiply_point(self.base_point(), number)))
-            self.assertEqual(public_key, osa.public_key_text(Ed25519PrivateKey.from_private_bytes(seed)))
+            private_key = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(f"key arithmetic/{name}".encode()).digest())
+            public_key = key_text(encode_point(osa.multiply_point(base_point(), secret_number(private_key))))
+            self.assertEqual(public_key, osa.public_key_text(private_key))
             osa.check_public_key(public_key)
 
     def test_each_key_of_the_examples_passes(self) -> None:
@@ -735,7 +777,21 @@ class Keys(Case):
                 with self.subTest(order=order, point=point):
                     self.assertOnCurve(point)
                     self.assertEqual(osa.decode_point(encode_point(point)), point)
-                    self.assertKeyFails(encode_point(point), "the public key is a point of small order")
+                    self.assertKeyFails(encode_point(point), "the public key does not have the order of the base point")
+
+    def test_a_key_with_a_part_of_small_order(self) -> None:
+        """A key of an honest program plus a point of small order. Its order is 2, 4 or 8 times the order of the base point."""
+        honest = osa.decode_point(osa.b58decode(build.Ledger(AGREEMENT).public_key("client")))
+        for order, found in small_order_points().items():
+            for point in found:
+                if point == osa.NEUTRAL_POINT:
+                    continue
+                with self.subTest(order=order, point=point):
+                    key = osa.add_points(honest, point)
+                    self.assertOnCurve(key)
+                    self.assertEqual(osa.multiply_point(key, osa.BASE_POINT_ORDER), osa.multiply_point(point, osa.BASE_POINT_ORDER))
+                    self.assertNotEqual(osa.multiply_point(key, 8), osa.NEUTRAL_POINT)
+                    self.assertKeyFails(encode_point(key), "the public key does not have the order of the base point")
 
     def test_a_key_with_y_not_smaller_than_the_prime(self) -> None:
         for y in (osa.FIELD_PRIME, osa.FIELD_PRIME + 1, 2**255 - 1):
@@ -763,7 +819,7 @@ class Keys(Case):
                 terms["dispute"]["arbiter"]["key"] = key
 
             with self.subTest(order=order):
-                self.assertFails(self.scenario(change), "record 1: dispute.arbiter.key: the public key is a point of small order")
+                self.assertFails(self.scenario(change), "record 1: dispute.arbiter.key: the public key does not have the order of the base point")
 
     def test_terms_with_a_weak_key_of_each_role(self) -> None:
         key = key_text(encode_point(small_order_points()[8][0]))
@@ -775,7 +831,102 @@ class Keys(Case):
                 verify.role_holder(role, terms)["key"] = key
 
             with self.subTest(role=role):
-                self.assertFails(self.scenario(change), f"record 1: {name}.key: the public key is a point of small order")
+                self.assertFails(self.scenario(change), f"record 1: {name}.key: the public key does not have the order of the base point")
+
+    def test_terms_with_a_key_that_has_a_part_of_small_order(self) -> None:
+        def change(terms: dict, ledger: build.Ledger) -> None:
+            honest = osa.decode_point(osa.b58decode(terms["parties"]["client"]["key"]))
+            terms["parties"]["client"]["key"] = key_text(encode_point(osa.add_points(honest, small_order_points()[8][0])))
+
+        self.assertFails(self.scenario(change), "record 1: parties.client.key: the public key does not have the order of the base point")
+
+
+class Signatures(Case):
+    """The check of a signature of the method `ed25519` (methods/ed25519.md).
+
+    RFC 8032 permits two forms of the equation of a signature, and libraries do not agree about
+    some encodings. Each signature that the check refuses here is one that a library accepts.
+    """
+
+    MESSAGE = osa.signed_message(osa.DOCUMENT_MARKER, "ab" * 32)
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.key = build.test_key("client")
+        self.public = osa.b58decode(osa.public_key_text(self.key))
+
+    def is_valid(self, signature: bytes, key: bytes | None = None) -> bool:
+        return osa.signature_is_valid(key_text(key or self.public), osa.b58encode(signature), self.MESSAGE)
+
+    def assertOnlyTheEquationIsTrue(self, signature: bytes, key: bytes | None = None) -> None:
+        """The equation with the factor 8 is true for the signature, and the check refuses it."""
+        self.assertTrue(equation_times_8_is_true(key or self.public, self.MESSAGE, signature))
+        self.assertFalse(self.is_valid(signature, key))
+
+    def test_a_signature_of_the_library(self) -> None:
+        signature = self.key.sign(self.MESSAGE)
+        self.assertTrue(equation_times_8_is_true(self.public, self.MESSAGE, signature))
+        self.assertTrue(self.is_valid(signature))
+
+    def test_a_signature_by_hand_with_a_multiple_of_the_base_point(self) -> None:
+        point_r = encode_point(osa.multiply_point(base_point(), TIMES_IN_R))
+        signature = signature_by_hand(self.key, self.MESSAGE, point_r, TIMES_IN_R)
+        self.assertTrue(equation_times_8_is_true(self.public, self.MESSAGE, signature))
+        self.assertTrue(self.is_valid(signature))
+
+    def test_a_point_r_with_a_part_of_small_order(self) -> None:
+        multiple = osa.multiply_point(base_point(), TIMES_IN_R)
+        for order, found in small_order_points().items():
+            for point in found:
+                if point == osa.NEUTRAL_POINT:
+                    continue
+                with self.subTest(order=order, point=point):
+                    point_r = encode_point(osa.add_points(multiple, point))
+                    self.assertOnlyTheEquationIsTrue(signature_by_hand(self.key, self.MESSAGE, point_r, TIMES_IN_R))
+
+    def test_a_point_r_of_small_order(self) -> None:
+        for order, found in small_order_points().items():
+            for point in found:
+                with self.subTest(order=order, point=point):
+                    self.assertOnlyTheEquationIsTrue(signature_by_hand(self.key, self.MESSAGE, encode_point(point), 0))
+
+    def test_a_point_r_in_a_second_encoding(self) -> None:
+        """The neutral element has x = 0 and y = 1. RFC 8032 refuses the same point with y plus the prime, and with the bit of x set."""
+        for number in (osa.FIELD_PRIME + 1, 1 | 1 << 255):
+            with self.subTest(number=number):
+                point_r = number.to_bytes(32, "little")
+                self.assertIsNone(osa.decode_point(point_r))
+                self.assertFalse(self.is_valid(signature_by_hand(self.key, self.MESSAGE, point_r, 0)))
+
+    def test_a_number_s_that_is_not_less_than_the_order(self) -> None:
+        signature = self.key.sign(self.MESSAGE)
+        number_s = int.from_bytes(signature[32:], "little") + osa.BASE_POINT_ORDER
+        self.assertOnlyTheEquationIsTrue(signature[:32] + number_s.to_bytes(32, "little"))
+
+    def test_a_key_with_a_part_of_small_order(self) -> None:
+        point_r = encode_point(osa.multiply_point(base_point(), TIMES_IN_R))
+        for order, found in small_order_points().items():
+            for point in found:
+                if point == osa.NEUTRAL_POINT:
+                    continue
+                with self.subTest(order=order, point=point):
+                    key = encode_point(osa.add_points(osa.decode_point(self.public), point))
+                    self.assertOnlyTheEquationIsTrue(signature_by_hand(self.key, self.MESSAGE, point_r, TIMES_IN_R, key), key)
+
+    def test_a_record_with_such_a_proof_of_a_party(self) -> None:
+        scenario = self.scenario()
+        record = scenario.event("note", "client", OPENED)
+        message = osa.signed_message(osa.DOCUMENT_MARKER, record["document_hash"])
+        record["signatures"][0]["proof"]["signature"] = signature_for_one_form_of_the_equation(scenario.ledger.keys["client"], message)
+        scenario.seal(record)
+        self.assertFails(scenario, "record 2: the client proof is not valid")
+
+    def test_a_record_with_such_a_proof_of_the_registry(self) -> None:
+        scenario = self.scenario()
+        registration = scenario.event("note", "client", OPENED)["registration"]
+        message = osa.signed_message(osa.REGISTRATION_MARKER, registration["hash"])
+        registration["proof"]["signature"] = signature_for_one_form_of_the_equation(scenario.ledger.keys["registry"], message)
+        self.assertFails(scenario, "record 2: the registration proof is not valid")
 
 
 class Methods(Case):
@@ -1002,7 +1153,7 @@ class Attested(Case):
             terms["parties"]["client"]["attester"]["key"] = key
 
         scenario = self.scenario(change, attesters={"client": "sso"})
-        self.assertFails(scenario, "record 1: parties.client.attester.key: the public key is a point of small order")
+        self.assertFails(scenario, "record 1: parties.client.attester.key: the public key does not have the order of the base point")
 
     def test_a_role_with_an_attester_and_a_key(self) -> None:
         def change(terms: dict, ledger: build.Ledger) -> None:
@@ -1241,6 +1392,13 @@ class Nep413(Case):
         proof = scenario.ledger.nep413_proof("provider", "document", record["document_hash"])
         self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof is not valid")
 
+    def test_a_signature_for_one_form_of_the_equation(self) -> None:
+        """The check of the signature is that of the method `ed25519`, so a library alone is not sufficient here also."""
+        scenario, record = self.note()
+        signed = osa.nep413_proof_bytes("document", record["document_hash"], "registry.example")
+        proof = {"signature": signature_for_one_form_of_the_equation(scenario.ledger.keys["client"], signed)}
+        self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof is not valid")
+
     def test_the_proof_of_a_different_document(self) -> None:
         scenario, first = self.note()
         second = scenario.event("note", "client", "2027-01-11T08:07:00Z")
@@ -1318,7 +1476,7 @@ class Nep413(Case):
         def change(terms: dict, ledger: build.Ledger) -> None:
             terms["parties"]["client"]["key"] = key
 
-        self.assertFails(self.scenario(change, nep413_roles=("client",)), "record 1: parties.client.key: the public key is a point of small order")
+        self.assertFails(self.scenario(change, nep413_roles=("client",)), "record 1: parties.client.key: the public key does not have the order of the base point")
 
     def test_a_role_with_no_key(self) -> None:
         def change(terms: dict, ledger: build.Ledger) -> None:

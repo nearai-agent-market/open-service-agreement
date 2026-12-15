@@ -1,5 +1,6 @@
 import calendar
 import datetime
+import functools
 import hashlib
 import json
 import zoneinfo
@@ -24,6 +25,8 @@ FIELD_PRIME = 2**255 - 19
 CURVE_D = -121665 * pow(121666, -1, FIELD_PRIME) % FIELD_PRIME
 SQRT_OF_MINUS_ONE = pow(2, (FIELD_PRIME - 1) // 4, FIELD_PRIME)
 NEUTRAL_POINT = (0, 1)
+# The order of the base point. A key that follows the key rule has this order, and so has the point R of a signature that the check accepts (methods/ed25519.md).
+BASE_POINT_ORDER = 2**252 + 27742317777372353535851937790883648493
 Point = tuple[int, int]
 
 MOMENT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -145,33 +148,64 @@ def decode_point(data: bytes) -> Point | None:
     return x, y
 
 
+def _extended(point: Point) -> tuple[int, int, int, int]:
+    """The point in the coordinates (X, Y, Z, T) of RFC 8032, section 5.1.4, where x = X/Z, y = Y/Z and x*y = T/Z."""
+    x, y = point
+    return x, y, 1, x * y % FIELD_PRIME
+
+
+def _add_extended(first: tuple[int, int, int, int], second: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    """The sum of two points in those coordinates. The formula has no special case, also for a point plus itself, and it has no division."""
+    x1, y1, z1, t1 = first
+    x2, y2, z2, t2 = second
+    a = (y1 - x1) * (y2 - x2) % FIELD_PRIME
+    b = (y1 + x1) * (y2 + x2) % FIELD_PRIME
+    c = 2 * t1 * t2 * CURVE_D % FIELD_PRIME
+    d = 2 * z1 * z2 % FIELD_PRIME
+    e, f, g, h = b - a, d - c, d + c, b + a
+    return e * f % FIELD_PRIME, g * h % FIELD_PRIME, f * g % FIELD_PRIME, e * h % FIELD_PRIME
+
+
+def _affine(point: tuple[int, int, int, int]) -> Point:
+    x, y, z, _ = point
+    inverse = pow(z, -1, FIELD_PRIME)
+    return x * inverse % FIELD_PRIME, y * inverse % FIELD_PRIME
+
+
 def add_points(first: Point, second: Point) -> Point:
-    """The sum of two points of the curve. The formula has no special case, also for a point plus itself."""
-    (x1, y1), (x2, y2) = first, second
-    product = CURVE_D * x1 * x2 * y1 * y2 % FIELD_PRIME
-    x = (x1 * y2 + x2 * y1) * pow(1 + product, -1, FIELD_PRIME) % FIELD_PRIME
-    y = (y1 * y2 + x1 * x2) * pow(1 - product, -1, FIELD_PRIME) % FIELD_PRIME
-    return x, y
+    """The sum of two points of the curve."""
+    return _affine(_add_extended(_extended(first), _extended(second)))
 
 
 def multiply_point(point: Point, times: int) -> Point:
     """The point added to itself `times` times. Zero times gives the neutral element."""
-    result = NEUTRAL_POINT
+    result, addend = _extended(NEUTRAL_POINT), _extended(point)
     while times:
         if times & 1:
-            result = add_points(result, point)
-        point = add_points(point, point)
+            result = _add_extended(result, addend)
+        addend = _add_extended(addend, addend)
         times >>= 1
-    return result
+    return _affine(result)
+
+
+@functools.lru_cache(maxsize=1024)
+def has_base_point_order(data: bytes) -> bool:
+    """True when the 32 bytes decode to a point that has the order of the base point.
+
+    Such a point is not the neutral element, and the order times the point is the neutral
+    element. The result is kept, because the records of an agreement have the same keys many times.
+    """
+    point = decode_point(data)
+    return point is not None and point != NEUTRAL_POINT and multiply_point(point, BASE_POINT_ORDER) == NEUTRAL_POINT
 
 
 def check_public_key(public_key: str) -> None:
     """Raise ValueError when the key breaks the key rule (methods/ed25519.md). The methods `ed25519` and `nep413` have this rule."""
-    point = decode_point(public_key_bytes(public_key))
-    if point is None:
+    data = public_key_bytes(public_key)
+    if decode_point(data) is None:
         raise ValueError("the public key does not decode to a point of the curve")
-    if multiply_point(point, 8) == NEUTRAL_POINT:
-        raise ValueError("the public key is a point of small order")
+    if not has_base_point_order(data):
+        raise ValueError("the public key does not have the order of the base point")
 
 
 def public_key_text(private_key: Ed25519PrivateKey) -> str:
@@ -199,12 +233,21 @@ def sign_registration(private_key: Ed25519PrivateKey, hex_hash: str) -> str:
 
 
 def signature_is_valid(public_key: str, signature: str, message: bytes) -> bool:
-    key = Ed25519PublicKey.from_public_bytes(public_key_bytes(public_key))
-    signature_bytes = b58decode(signature)
+    """The check of a signature of the method `ed25519` (methods/ed25519.md).
+
+    The key and the point R have the order of the base point, the number S is less than that
+    order, and the equation of RFC 8032 is true. Libraries do not agree about a signature that
+    breaks one of the first three rules, so this function checks them itself. The library then
+    checks the equation.
+    """
+    key_bytes, signature_bytes = public_key_bytes(public_key), b58decode(signature)
     if len(signature_bytes) != 64:
         return False
+    point_r, number_s = signature_bytes[:32], int.from_bytes(signature_bytes[32:], "little")
+    if not (has_base_point_order(key_bytes) and has_base_point_order(point_r) and number_s < BASE_POINT_ORDER):
+        return False
     try:
-        key.verify(signature_bytes, message)
+        Ed25519PublicKey.from_public_bytes(key_bytes).verify(signature_bytes, message)
     except InvalidSignature:
         return False
     return True

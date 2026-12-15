@@ -17,7 +17,8 @@ Records and signatures:
 - The description of a method says which roles can have the method, and the list of the methods in section 3.2.1 shows this for each method. A registry or a reader does not have to know each method of the specification.
 - In a record, each entry of `signatures` and the registration have the member `proof` in place of `signature`. A proof is an object, and the proof of the method `ed25519` has one member, `signature`.
 - In the method `ed25519`, the signed message has a marker before the 32 bytes of the hash: `osa:document:` for each proof under Terms, a Charge or an Event, `osa:registration:` for the proof of the registry in a registration, and `osa:attestation:` for the proof of an attester. The marker is not written in a record, and it has no version. A signer computes the hash from the document and does not sign a hash that it received. Open issue 2 is closed.
-- A key of the method `ed25519` must decode to a point of the curve, and the point must not have small order. The registry refuses Terms that have a key that breaks this rule.
+- A key of the method `ed25519` must decode to a point of the curve, and the point must have the order of the base point. The registry refuses Terms that have a key that breaks this rule.
+- The method `ed25519` fixes the check of a signature, because RFC 8032 permits two forms of the check and libraries do not agree about each signature. The point `R` of a signature must have the order of the base point, and the number `S` must be less than that order. The method `nep413` has the same check.
 - Methods replace the signature schemes that an earlier draft of the same day had. A record with `signature_scheme` is not valid, and Terms with `signature_schemes` are not valid.
 - Open issue 18 is new: methods that use data that is not in the record. Open issues 1 and 15 have new text.
 
