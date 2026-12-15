@@ -10,16 +10,16 @@
   ],
   "$defs": {
     "moment": {
-      "description": "RFC 3339 date and time in UTC, whole seconds.",
+      "description": "RFC 3339 date and time in UTC, whole seconds. The pattern does not check the number of days of a month.",
       "type": "string",
-      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$"
     },
     "period": {
       "description": "A length of time: one unit and a count.",
       "type": "object",
       "properties": {
         "unit": { "enum": ["second", "minute", "hour", "day", "week", "month", "year"] },
-        "count": { "type": "integer", "minimum": 1 }
+        "count": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
       },
       "required": ["unit", "count"],
       "additionalProperties": false
@@ -47,6 +47,21 @@
       "description": "Ed25519 signature: the prefix and 64 bytes in base58.",
       "type": "string",
       "pattern": "^ed25519:[1-9A-HJ-NP-Za-km-z]{64,88}$"
+    },
+    "value": {
+      "description": "A value of the JSON profile: no null, no fraction, integers from 0 to 2^53 - 1.",
+      "oneOf": [
+        { "type": "string" },
+        { "type": "boolean" },
+        { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        { "type": "array", "items": { "$ref": "#/$defs/value" } },
+        { "type": "object", "additionalProperties": { "$ref": "#/$defs/value" } }
+      ]
+    },
+    "extensions": {
+      "description": "Data of a layer. Each value follows the JSON profile.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/value" }
     },
     "party": {
       "type": "object",
@@ -98,7 +113,11 @@
         "unit": { "type": "string", "minLength": 1 },
         "fixed_price": { "$ref": "#/$defs/amount" },
         "max_price": { "$ref": "#/$defs/amount" },
-        "schedule_rrule": { "type": "string", "minLength": 1 },
+        "schedule_rrule": {
+          "type": "string",
+          "minLength": 1,
+          "not": { "pattern": "(^|;)(COUNT|UNTIL)=" }
+        },
         "delivery_period": { "$ref": "#/$defs/period" },
         "limits": { "$ref": "#/$defs/limits" },
         "settle": { "$ref": "#/$defs/settle" }
@@ -117,7 +136,7 @@
         "spec_version": { "const": "0.1" },
         "type": { "const": "terms" },
         "agreement_id": { "$ref": "#/$defs/uuid" },
-        "version": { "type": "integer", "minimum": 1 },
+        "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
         "previous_hash": { "$ref": "#/$defs/hash" },
         "offer_expires_at": { "$ref": "#/$defs/moment" },
         "effective_at": { "$ref": "#/$defs/moment" },
@@ -135,7 +154,7 @@
           "type": "object",
           "properties": {
             "id": { "type": "string", "minLength": 1 },
-            "decimals": { "type": "integer", "minimum": 0 }
+            "decimals": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
           },
           "required": ["id", "decimals"],
           "additionalProperties": false
@@ -177,7 +196,7 @@
           "additionalProperties": false
         },
         "registry": { "$ref": "#/$defs/party" },
-        "extensions": { "type": "object" }
+        "extensions": { "$ref": "#/$defs/extensions" }
       },
       "required": [
         "spec",
@@ -197,9 +216,35 @@
         "extensions"
       ],
       "additionalProperties": false,
-      "if": { "properties": { "version": { "const": 1 } } },
-      "then": { "not": { "required": ["previous_hash"] } },
-      "else": { "required": ["previous_hash"] }
+      "allOf": [
+        {
+          "description": "previous_hash is absent in version 1 and required in each later version.",
+          "if": { "properties": { "version": { "const": 1 } } },
+          "then": { "not": { "required": ["previous_hash"] } },
+          "else": { "required": ["previous_hash"] }
+        },
+        {
+          "description": "A service in mode statement with no statement_period has one statement, and it closes at term.ends_at.",
+          "if": {
+            "properties": {
+              "rates": {
+                "contains": {
+                  "properties": {
+                    "settle": {
+                      "properties": { "mode": { "const": "statement" } },
+                      "required": ["mode"],
+                      "not": { "required": ["statement_period"] }
+                    }
+                  },
+                  "required": ["settle"]
+                }
+              }
+            },
+            "required": ["rates"]
+          },
+          "then": { "properties": { "term": { "required": ["ends_at"] } } }
+        }
+      ]
     },
     "charge": {
       "type": "object",
@@ -211,13 +256,12 @@
         "charge_id": { "$ref": "#/$defs/uuid" },
         "terms_hash": { "$ref": "#/$defs/hash" },
         "service": { "type": "string", "minLength": 1 },
-        "quantity": { "type": "integer", "minimum": 1 },
+        "quantity": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
         "amount": { "$ref": "#/$defs/amount" },
-        "scheduled_at": { "$ref": "#/$defs/moment" },
         "event_hash": { "$ref": "#/$defs/hash" },
         "delivery_hash": { "$ref": "#/$defs/hash" },
         "issued_at": { "$ref": "#/$defs/moment" },
-        "extensions": { "type": "object" }
+        "extensions": { "$ref": "#/$defs/extensions" }
       },
       "required": [
         "spec",
@@ -229,6 +273,7 @@
         "service",
         "quantity",
         "amount",
+        "event_hash",
         "delivery_hash",
         "issued_at",
         "extensions"
@@ -244,15 +289,18 @@
         "agreement_id": { "$ref": "#/$defs/uuid" },
         "event_id": { "$ref": "#/$defs/uuid" },
         "terms_hash": { "$ref": "#/$defs/hash" },
-        "kind": { "enum": ["open", "accept", "contest", "decide", "cancel", "end", "note"] },
-        "issued_by": { "enum": ["client", "provider", "arbiter"] },
+        "kind": {
+          "enum": ["open", "accept", "contest", "decide", "cancel", "end", "note", "silence", "no_decision", "late", "dormant"]
+        },
+        "issued_by": { "enum": ["client", "provider", "arbiter", "registry"] },
         "issued_at": { "$ref": "#/$defs/moment" },
         "charge_hash": { "$ref": "#/$defs/hash" },
         "event_hash": { "$ref": "#/$defs/hash" },
         "service": { "type": "string", "minLength": 1 },
+        "scheduled_at": { "$ref": "#/$defs/moment" },
         "amount": { "$ref": "#/$defs/amount" },
         "body_hash": { "$ref": "#/$defs/hash" },
-        "extensions": { "type": "object" }
+        "extensions": { "$ref": "#/$defs/extensions" }
       },
       "required": [
         "spec",
@@ -273,18 +321,38 @@
           "if": { "properties": { "kind": { "const": "open" } } },
           "then": {
             "properties": { "issued_by": { "const": "provider" } },
-            "required": ["service"]
+            "required": ["service"],
+            "allOf": [
+              { "not": { "required": ["charge_hash"] } },
+              { "not": { "required": ["event_hash"] } }
+            ]
           }
         },
         {
-          "if": { "properties": { "kind": { "const": "accept" } } },
-          "then": { "properties": { "issued_by": { "const": "client" } } }
+          "description": "Only an open event and a late record name a service or a scheduled unit.",
+          "if": { "properties": { "kind": { "enum": ["open", "late"] } } },
+          "else": {
+            "allOf": [
+              { "not": { "required": ["service"] } },
+              { "not": { "required": ["scheduled_at"] } }
+            ]
+          }
         },
         {
+          "description": "An accept for one charge has charge_hash. How an event names a statement is open issue 5, so charge_hash is not required here.",
+          "if": { "properties": { "kind": { "const": "accept" } } },
+          "then": {
+            "properties": { "issued_by": { "const": "client" } },
+            "not": { "required": ["event_hash"] }
+          }
+        },
+        {
+          "description": "A contest of one charge has charge_hash. How an event names a statement is open issue 5, so charge_hash is not required here.",
           "if": { "properties": { "kind": { "const": "contest" } } },
           "then": {
             "properties": { "issued_by": { "enum": ["client", "provider"] } },
-            "required": ["body_hash"]
+            "required": ["body_hash"],
+            "not": { "required": ["event_hash"] }
           }
         },
         {
@@ -307,7 +375,63 @@
         },
         {
           "if": { "properties": { "kind": { "const": "end" } } },
-          "then": { "properties": { "issued_by": { "enum": ["client", "provider"] } } }
+          "then": {
+            "properties": { "issued_by": { "enum": ["client", "provider"] } },
+            "allOf": [
+              { "not": { "required": ["charge_hash"] } },
+              { "not": { "required": ["event_hash"] } }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "note" } } },
+          "then": { "properties": { "issued_by": { "enum": ["client", "provider", "arbiter"] } } }
+        },
+        {
+          "description": "A silence record for one charge has charge_hash. How it names a statement is open issue 5, so charge_hash is not required here.",
+          "if": { "properties": { "kind": { "const": "silence" } } },
+          "then": {
+            "properties": { "issued_by": { "const": "registry" } },
+            "not": { "required": ["event_hash"] }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "no_decision" } } },
+          "then": {
+            "properties": { "issued_by": { "const": "registry" } },
+            "required": ["event_hash"]
+          }
+        },
+        {
+          "description": "A late record names a unit that has an open event with event_hash. It names a scheduled unit that has no open event with service and scheduled_at.",
+          "if": { "properties": { "kind": { "const": "late" } } },
+          "then": {
+            "properties": { "issued_by": { "const": "registry" } },
+            "not": { "required": ["charge_hash"] },
+            "oneOf": [
+              {
+                "required": ["event_hash"],
+                "allOf": [
+                  { "not": { "required": ["service"] } },
+                  { "not": { "required": ["scheduled_at"] } }
+                ]
+              },
+              {
+                "required": ["service", "scheduled_at"],
+                "not": { "required": ["event_hash"] }
+              }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "dormant" } } },
+          "then": {
+            "properties": { "issued_by": { "const": "registry" } },
+            "allOf": [
+              { "not": { "required": ["charge_hash"] } },
+              { "not": { "required": ["event_hash"] } }
+            ]
+          }
         }
       ]
     },
@@ -329,7 +453,7 @@
           "items": {
             "type": "object",
             "properties": {
-              "role": { "enum": ["client", "provider", "arbiter"] },
+              "role": { "enum": ["client", "provider", "arbiter", "registry"] },
               "signature": { "$ref": "#/$defs/signature" }
             },
             "required": ["role", "signature"],
@@ -337,17 +461,71 @@
           }
         },
         "registration": {
+          "description": "The mark of the registry: the order number in the agreement, the time and the signature.",
           "type": "object",
           "properties": {
+            "sequence": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
             "registered_at": { "$ref": "#/$defs/moment" },
             "signature": { "$ref": "#/$defs/signature" }
           },
-          "required": ["registered_at", "signature"],
+          "required": ["sequence", "registered_at", "signature"],
           "additionalProperties": false
         }
       },
       "required": ["document", "hash", "signatures"],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "description": "Terms carry one signature of the client and one signature of the provider.",
+          "if": { "properties": { "document": { "properties": { "type": { "const": "terms" } } } } },
+          "then": {
+            "properties": {
+              "signatures": {
+                "minItems": 2,
+                "maxItems": 2,
+                "allOf": [
+                  { "contains": { "properties": { "role": { "const": "client" } } } },
+                  { "contains": { "properties": { "role": { "const": "provider" } } } }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "description": "A Charge carries one signature of the provider.",
+          "if": { "properties": { "document": { "properties": { "type": { "const": "charge" } } } } },
+          "then": {
+            "properties": {
+              "signatures": { "maxItems": 1, "items": { "properties": { "role": { "const": "provider" } } } }
+            }
+          }
+        },
+        {
+          "description": "An Event carries one signature of the role in issued_by.",
+          "if": { "properties": { "document": { "properties": { "type": { "const": "event" } } } } },
+          "then": {
+            "properties": { "signatures": { "maxItems": 1 } },
+            "allOf": [
+              {
+                "if": { "properties": { "document": { "properties": { "issued_by": { "const": "client" } } } } },
+                "then": { "properties": { "signatures": { "items": { "properties": { "role": { "const": "client" } } } } } }
+              },
+              {
+                "if": { "properties": { "document": { "properties": { "issued_by": { "const": "provider" } } } } },
+                "then": { "properties": { "signatures": { "items": { "properties": { "role": { "const": "provider" } } } } } }
+              },
+              {
+                "if": { "properties": { "document": { "properties": { "issued_by": { "const": "arbiter" } } } } },
+                "then": { "properties": { "signatures": { "items": { "properties": { "role": { "const": "arbiter" } } } } } }
+              },
+              {
+                "if": { "properties": { "document": { "properties": { "issued_by": { "const": "registry" } } } } },
+                "then": { "properties": { "signatures": { "items": { "properties": { "role": { "const": "registry" } } } } } }
+              }
+            ]
+          }
+        }
+      ]
     },
     "manifest": {
       "description": "Private content that a document names by its hash: a brief, a delivery or the body of an event.",
@@ -361,9 +539,15 @@
           "items": {
             "type": "object",
             "properties": {
-              "name": { "type": "string", "minLength": 1 },
+              "name": {
+                "description": "A plain file name with no path.",
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^/\\\\]+$",
+                "not": { "enum": [".", ".."] }
+              },
               "media_type": { "type": "string", "minLength": 1 },
-              "size": { "type": "integer", "minimum": 0 },
+              "size": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
               "hash": { "$ref": "#/$defs/hash" }
             },
             "required": ["name", "media_type", "size", "hash"],

@@ -77,8 +77,9 @@
         }
       ],
       "registration": {
+        "sequence": 1,
         "registered_at": "2027-01-11T07:50:03Z",
-        "signature": "ed25519:5iQsrnFo8RxD4EaCwQMMUbPEVPbhMS14zUUVuBYDrg4koED2jkYtV4gcsvsf6hBDW3Y1zh7oJ7jHvXtmzMHW9auG"
+        "signature": "ed25519:55cxNaMywfFmVdqGQF9nbdPjwZ9MbWBQtvUBPCs728re9fPBXwSD89s6xju1Hg5sJEGn5vzKPN4iHe8XyDtErH2v"
       }
     },
     {
@@ -103,8 +104,9 @@
         }
       ],
       "registration": {
+        "sequence": 2,
         "registered_at": "2027-01-11T08:06:01Z",
-        "signature": "ed25519:3Y3RtG9oVWh8MpLf9M5LhT1y1j8FBw1AGXw3iJynALMpdqz47Nd1ANdWVXWgJcRP6MEqugeLffva5arzLfx4Gs5o"
+        "signature": "ed25519:2far8k91d3nGZqGhjauaVfihCYcS9Q1NE2U4X2dZUNLLBf5qqhHc1vUdhsQc2x4Kd9NpTP1S7PKkALPnqLVTaErF"
       }
     },
     {
@@ -131,8 +133,9 @@
         }
       ],
       "registration": {
+        "sequence": 3,
         "registered_at": "2027-01-12T13:40:05Z",
-        "signature": "ed25519:4bzC7tvyeFnK8GyxcHcoHK3UejtbNKmSidGMh9s1vod3577A8h2qLXEmaKFHUCh14Baq5Vz6ZkwbRC9VD93wXZ1"
+        "signature": "ed25519:4ZLKXBM9uFmKv5H8BrTQ9xX1BdQkHAfv3FucgBaRcJEghQMZa35yaYAe8qhAmdEhuwxGMX2EPjVawoFTAidJh9s5"
       }
     },
     {
@@ -157,8 +160,9 @@
         }
       ],
       "registration": {
+        "sequence": 4,
         "registered_at": "2027-01-13T07:15:02Z",
-        "signature": "ed25519:2RJGAYaZ9CVabA8E95zG7kJDUnDrWKsabE1UpUzXEvy74pXwSZTtsaff7tCqgvtMJXpDMrs7KyBHg9jsjUZLiE95"
+        "signature": "ed25519:6nzE678gxpXRu6iwHU6ZLjKrgnNwHntY7iZLUMnCzsGSFjN2FB5hXdj7eL2swEGwLvD9PEXEFWnmDP8DbBABkzr"
       }
     }
   ],

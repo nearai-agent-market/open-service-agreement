@@ -1,6 +1,6 @@
 # OSA: Open Service Agreement
 
-**Specification, version 0.1, working draft of 14 December 2026**
+**Specification, version 0.1, working draft of 15 December 2026**
 
 Editor: Mykola Antokhov
 
@@ -41,12 +41,13 @@ An agreement is a set of JSON documents of three types.
 |---|---|---|
 | **Terms** | the client and the provider | The agreement: the parties, the work, the price, the limits, the deadlines. |
 | **Charge** | the provider | A claim for finished work: which service, how many units, how much money, the hash of the result. |
-| **Event** | one party or the arbiter | A statement about the agreement or about a charge: the work starts, a charge is accepted, a charge is contested, the agreement ends. |
+| **Event** | one party, the arbiter or the registry | A statement about the agreement or about a charge: the work starts, a charge is accepted, a charge is contested, a deadline passed with no answer, the agreement ends. |
 
 ### 1.1 Principles
 
 - **A document never changes.** A change to the agreement is a new version of the Terms. A decision about a charge is a new Event.
-- **No document has a status field.** The state of a charge and of the agreement is computed from the registered documents and the clock.
+- **No document has a status field.** The state of a charge is computed from the registered documents. The end of the agreement is computed from the registered documents and the clock (8.6).
+- **Silence is a record.** When a deadline passes with no answer, the registry registers a record that says so (7.5). The state of a charge changes only when a document is registered.
 - **Private content stays outside.** The brief, the delivered work and the reasons in a dispute are not in the documents. A document holds only their hash.
 - **The format does not know products.** Data of a product that uses OSA goes into `extensions`.
 
@@ -63,7 +64,7 @@ OSA is a data format. It is not a template for a legal contract, and it does not
 | **client** | Orders the work, accepts or contests charges, pays. |
 | **provider** | Does the work, opens units of work, sends charges. |
 | **arbiter** | Decides a contested charge. The Terms name the arbiter. An agreement can have none. |
-| **registry** | Checks each document, records the time it accepts the document, and signs that. The Terms name the registry. |
+| **registry** | Checks each document, gives it an order number, records the time it accepts the document, and signs that. Registers its own record when a deadline passes with no answer (7.5). The Terms name the registry. |
 
 The arbiter and the registry can be the same organisation.
 
@@ -81,6 +82,7 @@ An OSA document is a JSON object ([RFC 8259](#13-references)) in UTF-8 that foll
 2. The value `null` MUST NOT be used. A member that has no value is absent. An absent member and a `null` member give different hashes, so one rule is necessary.
 3. A document MUST NOT have a member that this specification does not define. The only place for other data is `extensions`. A receiver MUST refuse a document that breaks this rule.
 4. Member names are in lower case with underscores.
+5. A string member that this specification defines MUST have at least one character, unless the text of the member says that it can be empty.
 
 ### 2.3 Value types
 
@@ -100,12 +102,17 @@ A moment has no local offset. The time zone of the agreement (`term.timezone`) d
 A period is `{"unit": …, "count": …}`. The unit is one of `second`, `minute`, `hour`, `day`, `week`, `month`, `year`. The count is an integer of 1 or more. A period has one unit: "1 month and 2 days" cannot be written.
 
 - **Exact units.** `second`, `minute` and `hour` have a fixed length.
-- **Calendar units.** `day`, `week`, `month` and `year` are counted on the calendar of `term.timezone`. One day later is the same local time on the next date, so a day can have 23 or 25 hours when the clock changes. A week is 7 days. A year is 12 months.
-- **Months.** A month later is the same day number in the next month. When that month is shorter, it is the last day of that month.
+- **Calendar units.** `day`, `week`, `month` and `year` are counted on the calendar of `term.timezone`: take the local date and the local time of the start moment in that zone, move the date, keep the local time, and write the result in UTC. One day later is the same local time on the next date, so a day can have 23 or 25 hours when the clock changes. A week is 7 days. A year is 12 months.
+- **Months.** To add a count of months, add the count to the month number and keep the day number. When the new month has no such day, use its last day. 31 January plus 1 month is 28 February, or 29 February in a leap year. 29 February plus 1 year is 28 February.
+- **One step.** A period is added in one step. 31 January plus 2 months is 31 March. It is not 28 February plus 1 month.
+- **A local time that does not exist.** When the clock goes forward, some local times do not exist on that date. Such a local time is read with the UTC offset that was in use before the change. In `Europe/Kyiv` the clock goes from 03:00 to 04:00 on 28 March 2027. A deadline that falls on 03:30 of that date is 04:30 local time, which is 01:30 UTC.
+- **A local time that occurs two times.** When the clock goes back, some local times occur two times on that date. Such a local time is the first of the two. In `Europe/Kyiv` the clock goes from 04:00 back to 03:00 on 31 October 2027. A deadline that falls on 03:30 of that date is the first 03:30, which is 00:30 UTC.
+
+The last two rules are the rules of iCalendar for a local time ([RFC 5545](#13-references), section 3.3.5). They apply to every period and to the schedule (5.4.1).
 
 A period is used in two ways.
 
-- **A length that starts at an event.** Examples: `delivery_period`, `acceptance_period`, `notice_period`. The deadline is the start moment plus the period.
+- **A length that starts at an event.** Examples: `delivery_period`, `acceptance_period`, `notice_period`. The deadline is the start moment plus the period. The moment of the deadline is already late (8.3).
 - **A repeating period.** Examples: `statement_period` and the period of a period cap. Window *n* starts at `term.starts_at` plus *n* periods and ends where window *n* + 1 starts. Each start is counted from `term.starts_at`, not from the window before it. With a start on 31 January and a period of 1 month, the windows start on 31 January, 28 February, 31 March. A window contains its start and does not contain its end.
 
 RFC 7493 recommends ISO 8601 durations such as `P1M`. OSA does not follow that recommendation. A unit and a count are the form that billing systems use, they cannot mix units, and `P1M` (a month) is easy to confuse with `PT1M` (a minute).
@@ -122,6 +129,7 @@ A document with its hash, its signatures and its registration is a **record**.
     { "role": "provider", "signature": "ed25519:…" }
   ],
   "registration": {
+    "sequence": 3,
     "registered_at": "2027-01-12T13:40:05Z",
     "signature": "ed25519:…"
   }
@@ -130,7 +138,7 @@ A document with its hash, its signatures and its registration is a **record**.
 
 The hash, the signatures and the registration are not inside the document. The document is the signed part and it never changes.
 
-The encodings in 3.1 to 3.3 are provisional. See open issues [1](#12-open-issues), 2 and 3.
+The encodings in 3.1 to 3.3 are provisional. See open issues [1](#12-open-issues) and 2.
 
 ### 3.1 Hash
 
@@ -142,8 +150,8 @@ A document names another document by its hash: `terms_hash`, `charge_hash`, `eve
 
 A signature is an Ed25519 signature ([RFC 8032](#13-references)). The signed message is the 32 bytes of the document hash.
 
-- A public key is written as `ed25519:` and the 32 bytes of the key in base58.
-- A signature is written as `ed25519:` and the 64 bytes of the signature in base58.
+- A public key is written as `ed25519:` and the 32 bytes of the key in base58, which is 32 to 44 characters.
+- A signature is written as `ed25519:` and the 64 bytes of the signature in base58, which is 64 to 88 characters.
 - Base58 uses the alphabet `123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`.
 
 | Document | Signatures that it MUST have |
@@ -152,7 +160,9 @@ A signature is an Ed25519 signature ([RFC 8032](#13-references)). The signed mes
 | Charge | `provider` |
 | Event | the role in `issued_by` |
 
-The key of a role comes from the Terms. For Terms it is the key in the document itself. For a Charge or an Event it is the key in the Terms version that `terms_hash` names: `parties.client.public_key`, `parties.provider.public_key` or `dispute.arbiter.public_key`.
+A record has these signatures, one for each role, and no other signature.
+
+The key of a role comes from the Terms. For Terms it is the key in the document itself. For a Charge or an Event it is the key in the Terms version that `terms_hash` names: `parties.client.public_key`, `parties.provider.public_key`, `dispute.arbiter.public_key` or, for a record of the registry (7.5), `registry.public_key`.
 
 ### 3.3 Registration
 
@@ -161,12 +171,27 @@ A document takes effect when the registry named in the Terms registers it.
 To register a document, the registry:
 
 1. checks the document against this specification ([section 9](#9-the-registry));
-2. sets `registered_at` to the current time of its own clock;
-3. signs the registration. The signed message is the 32 bytes of the SHA-256 hash of the canonical form of `{"hash": <document hash>, "registered_at": <registered_at>}`. The key is `registry.public_key` in the Terms.
+2. sets `sequence` to the next order number of the agreement;
+3. sets `registered_at` to the current time of its own clock;
+4. signs the registration. The signed message is the 32 bytes of the SHA-256 hash of the canonical form of `{"hash": <document hash>, "registered_at": <registered_at>, "sequence": <sequence>}`. The key is `registry.public_key` in the Terms.
+
+| Member | Type | Meaning |
+|---|---|---|
+| `sequence` | number | The order number of the record in its agreement. |
+| `registered_at` | moment | The time on the clock of the registry when it registered the document. |
+| `signature` | string | The signature of the registry, written as in 3.2. |
+
+**The order number.** Each agreement has one counter. The first record of the agreement is Terms version 1, and it has the number 1. Each later record of the agreement, of any type, has the number of the record before it plus 1. No number is left out, and no number is used two times. The registry gives the numbers in the order in which it accepts the documents.
+
+The `registered_at` of a record MUST NOT be earlier than the `registered_at` of the record before it. Two records can have the same `registered_at`. The order number gives their order.
+
+The order number is in the registration, not in the document. The author of a document does not know the number when it signs, and a document names another document only by its hash.
+
+Where this text says that a document is registered before or after another document, it means the order of the numbers.
+
+Two registrations with the same `sequence` in one agreement and with different document hashes, each with a valid signature of the registry, are proof that the registry broke this rule.
 
 **A deadline that a document starts counts from the registration time of that document.** The member `issued_at` in a Charge or an Event is the word of its author. It gives information and it starts no deadline. The other deadlines start at a moment that the Terms give, such as a scheduled moment or the end of a statement period (8.3).
-
-The registry MUST register documents in the order in which it accepts them. The `registered_at` of a document MUST NOT be earlier than the `registered_at` of a document registered before it.
 
 ### 3.4 Repeats
 
@@ -194,8 +219,8 @@ The content is described by a **manifest**, a JSON object:
 | `salt` | string | yes | At least 32 characters of lower-case hex from a random source. Without it, a short text could be guessed from the hash. |
 | `title` | string | no | A short name. Used in a brief. |
 | `text` | string | yes | The text of the brief, the delivery or the body. It can be empty when the files hold everything. |
-| `files` | list | yes | The files. It can be empty. |
-| `files[].name` | string | yes | The name of the file. |
+| `files` | list | yes | The files. The list can be empty. |
+| `files[].name` | string | yes | The name of the file. A plain name with no path: it MUST NOT have `/` or `\`, and it MUST NOT be `.` or `..`. |
 | `files[].media_type` | string | yes | The media type, for example `text/markdown`. |
 | `files[].size` | number | yes | The size in bytes. |
 | `files[].hash` | hash | yes | SHA-256 over the bytes of the file. |
@@ -277,11 +302,13 @@ An entry MUST have exactly one of `fixed_price` and `max_price`.
 
 `schedule_rrule` is a recurrence rule of iCalendar ([RFC 5545](#13-references), the value of `RRULE`), for example `FREQ=WEEKLY;BYDAY=MO` for each Monday or `FREQ=MONTHLY;BYMONTHDAY=1` for the first day of each month.
 
-- The rule starts at `term.starts_at` and is computed on the calendar of `term.timezone`.
+- The rule starts at `term.starts_at` and is computed on the calendar of `term.timezone`. The rules of 2.4 apply to a local time that does not exist or that occurs two times.
 - The rule MUST NOT have the parts `COUNT` and `UNTIL`. The term of the agreement limits the schedule.
 - Each occurrence at or after `term.starts_at` and before `term.ends_at` is one **scheduled unit** of work. Its name is the moment of the occurrence, written in UTC.
 
-A service with no `schedule_rrule` has no scheduled units. The provider starts a unit with an `open` event or sends charges as the work is done.
+The provider starts a scheduled unit with an `open` event that names the unit in `scheduled_at` (7.4).
+
+A service with no `schedule_rrule` has no scheduled units. The provider starts each unit of work with an `open` event.
 
 #### 5.4.2 `settle`
 
@@ -292,7 +319,7 @@ A service with no `schedule_rrule` has no scheduled units. The provider starts a
 | `statement_period` | period | no | Only with mode `statement`: the length of one statement period. |
 | `on_silence` | string | yes | `accept` or `reject`: what happens when the client does not answer in time. |
 
-In mode `statement`, the statement periods are repeating periods counted from `term.starts_at` (2.4). A **statement** is all charges of the service that were registered in one statement period. A statement is computed. It is not a document and nobody signs it.
+In mode `statement`, the statement periods are repeating periods counted from `term.starts_at` (2.4). A **statement** is all charges of the service that were registered in one statement period. A statement is computed. It is not a document and nobody signs it. One `open` event applies to one statement period, and each charge of that period names it (7.4).
 
 When `statement_period` is absent in mode `statement`, there is one statement and it closes at `term.ends_at`. The Terms MUST then have `term.ends_at`.
 
@@ -302,7 +329,7 @@ When `statement_period` is absent in mode `statement`, there is one statement an
 |---|---|---|---|
 | `total_cap` | amount | no | The most money for the whole agreement. |
 | `charge_cap` | amount | no | The most money for one charge. |
-| `period_caps` | list | no | The most money for each repeating period. |
+| `period_caps` | list | no | The most money for each repeating period. When the member is present, it has at least one entry. |
 | `period_caps[].period` | period | yes | The length of the period, counted from `term.starts_at` (2.4). |
 | `period_caps[].amount` | amount | yes | The most money for one such period. |
 
@@ -340,7 +367,7 @@ When the Terms have no `dispute` block, a contest by the client is final: the ch
 | Member | Type | Required | Meaning |
 |---|---|---|---|
 | `registry.id` | string | yes | A name for the registry. This draft does not fix its format. |
-| `registry.public_key` | public_key | yes | The key that checks the registration signatures. |
+| `registry.public_key` | public_key | yes | The key that checks the registration signatures and the records of the registry (7.5). |
 
 ### 5.9 Versions
 
@@ -415,7 +442,7 @@ The Terms of a weekly job: one article each Monday for four weeks, 20 USDC an ar
 }
 ```
 
-The keys in this example are test keys, and the brief is not in this repository. A complete set of records with real hashes and signatures is in [`examples/single-job`](../examples/single-job).
+The keys in this example are test keys, and the brief is not in this repository. Two complete sets of records with real hashes and signatures are in [`examples/single-job`](../examples/single-job) and [`examples/silent-acceptance`](../examples/silent-acceptance).
 
 ## 6. Charge
 
@@ -430,12 +457,11 @@ A Charge is the provider's claim for finished work. The provider sends it after 
 | `type` | string | yes | Always `"charge"`. |
 | `agreement_id` | uuid | yes | The id of the agreement. |
 | `charge_id` | uuid | yes | The id of the charge, chosen by the provider (3.4). |
-| `terms_hash` | hash | yes | The Terms version that the work was done under (6.3). |
+| `terms_hash` | hash | yes | The Terms version that the work was done under. It is the `terms_hash` of the `open` event (6.3). |
 | `service` | string | yes | One of the services in the `rates` of that version. |
 | `quantity` | number | yes | The number of units. A whole number of 1 or more. |
 | `amount` | amount | yes | The money that the provider claims (6.2). |
-| `scheduled_at` | moment | no | For a service with a schedule: the scheduled unit that the charge is for. |
-| `event_hash` | hash | no | The hash of the provider's `open` event that started this work. |
+| `event_hash` | hash | yes | The hash of the provider's `open` event that started this work (6.3). |
 | `delivery_hash` | hash | yes | The hash of the delivery manifest (section 4). |
 | `issued_at` | moment | yes | The time on the provider's clock. It starts no deadline (3.3). |
 | `extensions` | object | yes | Data of a layer. |
@@ -453,12 +479,14 @@ The last rule keeps one charge inside a known ceiling. A service priced by a sma
 
 ### 6.3 Which work a charge is for
 
-- **`scheduled_at`** names a scheduled unit. It MUST be an occurrence of the `schedule_rrule` of the service. The registry MUST NOT register the charge before that moment. A scheduled unit MUST NOT have more than one charge that is pending, accepted, contested or decided.
-- **`event_hash`** names the provider's `open` event. The event MUST be registered, MUST be for the same service, and MUST have the same `terms_hash` as the charge.
+Each Charge names one `open` event of the provider in `event_hash`. The `open` event says which work the charge is for (7.4). The registry MUST refuse a Charge that has no `event_hash`.
 
-When a charge has `event_hash`, its `terms_hash` is the one in the `open` event. In every other case its `terms_hash` MUST name the version in force when the charge is registered.
+- The `open` event MUST be registered, MUST be for the same service as the charge, and MUST NOT be cancelled.
+- The `terms_hash` of the charge MUST be the `terms_hash` of the `open` event. The work stays under the Terms version that was in force when the provider opened it.
+- **Mode `acceptance`.** An `open` event MUST NOT have more than one charge that is pending, accepted, contested or decided. The provider can send a new charge for the same `open` event only after the earlier charge is rejected or cancelled. For a scheduled unit, the charges of every `open` event that names the unit count for this rule.
+- **Mode `statement`.** An `open` event applies to the statement period in which it is registered (5.4.2). Many charges can name it. The registry MUST refuse a charge when the registration of the charge is not in that statement period.
 
-This draft does not fix when an `open` event is necessary before a charge. See [open issue 4](#12-open-issues).
+A Charge has no `scheduled_at`. For a service with a schedule, the `open` event names the scheduled unit.
 
 ### 6.4 Checks
 
@@ -469,7 +497,7 @@ The registry MUST refuse a Charge when one of these is true.
 3. The signature is not the provider's.
 4. `service` is not in the `rates` of that Terms version.
 5. `amount` or `quantity` breaks 6.2.
-6. `scheduled_at` or `event_hash` breaks 6.3.
+6. `event_hash` breaks 6.3.
 7. The charge goes over a limit (8.2).
 8. The agreement has ended (8.6).
 9. The `charge_id` is registered with a different hash (3.4).
@@ -491,29 +519,36 @@ An Event is a signed statement by one role.
 | `event_id` | uuid | yes | The id of the event, chosen by its author (3.4). |
 | `terms_hash` | hash | yes | The Terms version that the event belongs to (7.3). |
 | `kind` | string | yes | What the event says (7.2). |
-| `issued_by` | string | yes | The role of the author: `client`, `provider` or `arbiter`. |
+| `issued_by` | string | yes | The role of the author: `client`, `provider`, `arbiter` or `registry`. |
 | `issued_at` | moment | yes | The time on the author's clock. It starts no deadline (3.3). |
 | `charge_hash` | hash | no | The charge that the event is about. |
-| `event_hash` | hash | no | The earlier event that this event answers. |
-| `service` | string | no | In `open`: the service that the provider starts. |
+| `event_hash` | hash | no | The earlier event that this event answers or is about. |
+| `service` | string | no | In `open`: the service that the provider starts. In `late`: the service of a scheduled unit that has no `open` event. |
+| `scheduled_at` | moment | no | In `open`: the scheduled unit that the provider starts. In `late`: a scheduled unit that has no `open` event. |
 | `amount` | amount | no | In `decide`: the money awarded to the provider. |
 | `body_hash` | hash | no | The hash of a body manifest: reasons, evidence, a message (section 4). |
 | `extensions` | object | yes | Data of a layer. |
 
-An Event MUST NOT have both `charge_hash` and `event_hash`.
+An Event MUST NOT have both `charge_hash` and `event_hash`. Only `open` and `late` can have `service` and `scheduled_at`. Only `decide` can have `amount`.
 
 ### 7.2 Kinds
 
 | `kind` | Author | Points to | Also required | Effect |
 |---|---|---|---|---|
-| `open` | provider | nothing | `service` | The provider starts a unit of work of the service. For a service with a `delivery_period` and no schedule, the delivery deadline starts. |
+| `open` | provider | nothing | `service`, and `scheduled_at` for a service with a schedule | The provider starts a unit of work of the service (7.4). For a service with a `delivery_period` and no schedule, the delivery deadline starts. |
 | `accept` | client | `charge_hash` | | The charge is accepted. |
 | `contest` | client | `charge_hash` | `body_hash` | The client does not accept the charge. A dispute starts (8.5). |
 | `contest` | provider | `charge_hash` | `body_hash` | The provider contests a charge that was rejected by silence. A dispute starts. |
 | `decide` | arbiter | `event_hash` of the `contest` | `amount`, `body_hash` | The arbiter awards an amount from zero to the amount of the charge. |
 | `cancel` | provider | `charge_hash` of its own pending charge, or `event_hash` of its own `open` | | The provider takes back the charge or the opened unit. |
 | `end` | client or provider | nothing | | The agreement ends after the notice period (8.6). |
-| `note` | any role | `charge_hash`, `event_hash` or nothing | | No effect on the state. A message, for example the answer to a contest. |
+| `note` | client, provider or arbiter | `charge_hash`, `event_hash` or nothing | | No effect on the state. A message, for example the answer to a contest. |
+| `silence` | registry | `charge_hash` | | The client did not answer the charge in the `acceptance_period`. `on_silence` applies to the charge. |
+| `no_decision` | registry | `event_hash` of the `contest` | | The arbiter did not decide in the `decision_period`. `on_no_decision` applies to the charge. |
+| `late` | registry | `event_hash` of the `open`, or nothing | `service` and `scheduled_at` when it points to nothing | The provider did not deliver the unit in the `delivery_period`. The unit is late (8.4). |
+| `dormant` | registry | nothing | | No charge was registered in the `dormancy_period`. The agreement has ended (8.6). |
+
+The last four kinds are the records of the registry (7.5). Only the registry issues them, and the registry issues no other kind.
 
 In mode `statement`, the client accepts or contests a statement as a whole. How an Event names a statement is not final in this draft. See [open issue 5](#12-open-issues).
 
@@ -526,6 +561,50 @@ Every Event carries `terms_hash`. It ties the signature to the exact text of the
 
 The registry MUST refuse an Event that breaks this rule.
 
+### 7.4 The `open` event
+
+The provider registers an `open` event before it sends the charges for the work. Each Charge names one `open` event (6.3). An `open` event has the `terms_hash` of the version in force when it is registered (7.3), and its charges are under that version.
+
+1. **A service with a schedule.** The `open` event MUST have `scheduled_at`. The value MUST be a scheduled unit of the service (5.4.1). The registry MUST NOT register the event before that moment. A scheduled unit MUST NOT have more than one `open` event that is not cancelled.
+2. **A service with no schedule.** The `open` event MUST NOT have `scheduled_at`.
+3. **Mode `acceptance`.** One `open` event is one unit of work. It has one charge at a time (6.3).
+4. **Mode `statement`.** One `open` event applies to the statement period in which it is registered (5.4.2). Each charge of that period names it. A service MUST NOT have more than one `open` event that is not cancelled in one statement period.
+5. **The delivery deadline.** For a service with a `delivery_period`, the deadline of a scheduled unit counts from the scheduled moment. The deadline of any other unit counts from the registration of its `open` event (8.3).
+6. **A late `open` event.** The provider MAY register the `open` event of a scheduled unit at or after the delivery deadline of the unit. The time of the `open` event does not move the deadline: the unit is late when no charge for it was registered before the deadline (8.4).
+7. **Cancel.** A `cancel` event that points to an `open` event takes the unit back. The registry MUST refuse a charge that names a cancelled `open` event. A scheduled unit or a statement period whose `open` event is cancelled can get a new `open` event.
+
+A product can lock money when its registry registers an `open` event. The amount that a layer locks is the business of the layer. This specification counts only the limits (8.2), and an `open` event counts nothing toward a limit.
+
+### 7.5 Records of the registry
+
+When a deadline passes and the document that it waits for is not registered, the registry registers an Event that says so. Without this record, two readers with different clocks could compute different states from the same records.
+
+| `kind` | Deadline (8.3) | The record is due when the deadline passes and | Points to |
+|---|---|---|---|
+| `silence` | acceptance | the charge is pending | `charge_hash` |
+| `no_decision` | decision | the charge is contested | `event_hash` of the `contest` |
+| `late` | delivery | no charge for the unit is registered | see below |
+| `dormant` | dormancy | the agreement has not ended | nothing |
+
+1. **Author.** `issued_by` is `registry`. The record has one signature, with the role `registry`, made with `registry.public_key` (3.2). It has an `event_id` and a `terms_hash` (7.3) as every Event, and the registry registers it as every document (3.3). Its `issued_at` is the time on the clock of the registry.
+2. **Not before the deadline.** The `registered_at` of the record MUST be at or after the deadline.
+3. **Before any other document.** The registry MUST register each record that is due before it registers any other document of the agreement at or after that deadline. When more than one record is due, the registry registers them in the order of their deadlines.
+4. **The state changes at the record.** The effect starts when the record is registered: the charge becomes accepted or rejected, the unit becomes late, the agreement ends. Until then the charge is pending or contested, the unit is not late, and the agreement has not ended.
+5. **After the record.** The registry MUST refuse an `accept` event and a `contest` event of the client for a charge that has a `silence` record. It MUST refuse a `decide` event for a `contest` that has a `no_decision` record.
+6. **One record.** A deadline gets one record.
+7. **After the end of the agreement.** The registry registers no `late` record and no `dormant` record for a deadline that is at or after the end of the agreement (8.6). It registers `silence` and `no_decision` records also after the end.
+
+**How a `late` record names the unit.**
+
+- The unit has an `open` event that is not cancelled: the record has the `event_hash` of that event. It has no `service` and no `scheduled_at`.
+- The unit is a scheduled unit that has no such `open` event at its delivery deadline: the record has `service` and `scheduled_at`. It has no `event_hash`.
+
+A unit with no schedule whose `open` event is cancelled gets no `late` record.
+
+How a `silence` record names a statement in mode `statement` is not final in this draft. See [open issue 5](#12-open-issues).
+
+Example. A charge is registered at `2027-01-12T13:40:05Z` and the `acceptance_period` is 3 days, so the acceptance deadline is `2027-01-15T13:40:05Z`. An `accept` event that the registry registers at 13:40:04 on 15 January is in time, and the charge is accepted. An `accept` event that reaches the registry at 13:40:05 or later is refused: the registry first registers a `silence` record with a `registered_at` of 13:40:05 or later, and `on_silence` applies. The records of this case are in [`examples/silent-acceptance`](../examples/silent-acceptance).
+
 ## 8. Rules
 
 ### 8.1 The state of a charge
@@ -535,15 +614,15 @@ The state is computed. No document stores it.
 | State | How a charge gets it | Money due to the provider |
 |---|---|---|
 | **pending** | The charge is registered. | not yet known |
-| **accepted** | An `accept` event is registered; or the acceptance deadline passes with `on_silence` = `accept`; or the decision deadline passes with `on_no_decision` = `accept`. | the amount of the charge |
+| **accepted** | An `accept` event is registered; or a `silence` record is registered and `on_silence` is `accept`; or a `no_decision` record is registered and `on_no_decision` is `accept`. | the amount of the charge |
 | **contested** | A `contest` event is registered and the Terms have a `dispute` block. | not yet known |
 | **decided** | A `decide` event is registered. | the awarded amount |
-| **rejected** | The acceptance deadline passes with `on_silence` = `reject`; or the client contests and the Terms have no `dispute` block; or the decision deadline passes with `on_no_decision` = `reject`. | zero |
+| **rejected** | A `silence` record is registered and `on_silence` is `reject`; or the client contests and the Terms have no `dispute` block; or a `no_decision` record is registered and `on_no_decision` is `reject`. | zero |
 | **cancelled** | The provider's `cancel` event is registered while the charge is pending. | zero |
 
-Acceptance or rejection by silence produces no document. Anyone who has the records and a clock computes the same state.
+Each change of state is a registered document. Acceptance or rejection by silence is the `silence` record of the registry (7.5). Anyone who has the records computes the same state, and no clock is necessary.
 
-The states accepted, decided and cancelled are final. A rejected charge is final unless the provider contests a rejection by silence.
+The states accepted, decided and cancelled are final. A rejected charge is final unless the provider contests a rejection by silence, which is a rejection by a `silence` record.
 
 ### 8.2 Limits
 
@@ -558,26 +637,39 @@ The caps come from *T*. The sums count the charges of every version.
 
 Example: the agreement has a cap of 30 USDC a week. In the current week the counted amounts add up to 29.60 USDC. A charge of 0.40 USDC is registered, and the sum is 30.00 USDC. The next charge of 0.40 USDC is refused. Then the provider cancels one pending charge of 0.40 USDC of that week. The sum falls to 29.60 USDC, and a new charge of 0.40 USDC registered in the same week passes.
 
+Only charges count toward a limit. An `open` event counts nothing (7.4).
+
 Reaching a cap does not end the agreement. The registry refuses charges until a new window starts or a new Terms version raises the cap.
 
 ### 8.3 Deadlines
 
 | Deadline | Starts at | Length | When it passes |
 |---|---|---|---|
-| Delivery of a scheduled unit | the scheduled moment | `delivery_period` | The unit is late (8.4). |
-| Delivery of a unit with no schedule | the registration of the `open` event | `delivery_period` | The unit is late (8.4). |
-| Acceptance of a charge, mode `acceptance` | the registration of the charge | `acceptance_period` | `on_silence` applies to the charge. |
-| Acceptance of a statement, mode `statement` | the end of the statement period | `acceptance_period` | `on_silence` applies to each pending charge of the statement. |
-| Answer to a contest | the registration of the `contest` | `response_period` | The arbiter decides from the documents that it has. |
-| Decision | the end of the response period | `decision_period` | `on_no_decision` applies to the charge. |
-| Notice | the registration of the `end` event | `notice_period` | The agreement ends. |
-| Dormancy | `term.starts_at`, then the registration of each charge | `dormancy_period` | The agreement ends. |
+| Delivery of a scheduled unit | the scheduled moment | `delivery_period` | The registry registers a `late` record. The unit is late (8.4). |
+| Delivery of a unit with no schedule | the registration of the `open` event | `delivery_period` | The registry registers a `late` record. The unit is late (8.4). |
+| Acceptance of a charge, mode `acceptance` | the registration of the charge | `acceptance_period` | The registry registers a `silence` record. `on_silence` applies to the charge. |
+| Acceptance of a statement, mode `statement` | the end of the statement period | `acceptance_period` | The registry registers a `silence` record. `on_silence` applies to each pending charge of the statement. |
+| Answer to a contest | the registration of the `contest` | `response_period` | No record. The arbiter decides from the documents that it has. |
+| Decision | the end of the response period | `decision_period` | The registry registers a `no_decision` record. `on_no_decision` applies to the charge. |
+| Notice | the registration of the `end` event | `notice_period` | No record. The agreement ends. |
+| Dormancy | `term.starts_at`, then the registration of each charge | `dormancy_period` | The registry registers a `dormant` record. The agreement ends. |
+
+**The moment of the deadline is already late.** A deadline is the start moment plus the length (2.4). A document is in time only when its `registered_at` is earlier than the deadline. A document with a `registered_at` that equals the deadline is not in time.
+
+What the registry does with a document that is not in time:
+
+- An `accept` event or a `contest` event of the client at or after the acceptance deadline: refused. The `silence` record comes first (7.5), and after it the charge is not pending.
+- A `decide` event at or after the decision deadline: refused. The `no_decision` record comes first, and after it the charge is not contested.
+- A Charge at or after the delivery deadline of its unit: registered. The `late` record comes first, and the unit is late (8.4).
+- An answer to a contest at or after the response deadline: registered. It is a `note` event, and the arbiter MAY decide from the response deadline on (8.5).
+
+The records of the registry follow 7.5. No rule extends a deadline when the registry is slow or not available ([section 11](#11-security-and-privacy)).
 
 ### 8.4 Late delivery
 
-A unit is **late** when no charge for it is registered by its delivery deadline.
+A unit is **late** when no charge for it is registered before its delivery deadline. The registry then registers a `late` record (7.5), and the unit is late from the registration of that record.
 
-- The provider MAY still deliver. A charge for a late unit is a valid charge.
+- The provider MAY still deliver. A charge for a late unit is a valid charge. A scheduled unit that has no `open` event needs its `open` event first (7.4).
 - The client chooses what happens next: accept the charge, contest it, or end the agreement.
 - When the client does not answer a late charge, `on_silence` applies as for any other charge. A layer can set a stricter rule.
 - While a late unit has no accepted charge, an `end` event of the client takes effect when it is registered, with no notice period.
@@ -589,11 +681,11 @@ A late unit is not cancelled by itself.
 A `contest` event does not make a new charge. It points to the charge, and the later `decide` event gives the amount.
 
 1. The client registers a `contest` for a pending charge before the acceptance deadline. The `body_hash` names the reasons and the evidence.
-2. The other party can answer until the response deadline. The answer is a `note` event with the `event_hash` of the contest and a `body_hash`.
+2. The other party can answer before the response deadline. The answer is a `note` event with the `event_hash` of the contest and a `body_hash`.
 3. The arbiter gets the documents and the private content from the parties and checks the content against the hashes.
 4. The arbiter registers a `decide` event with an `amount` from zero to the amount of the charge. The arbiter MUST NOT decide before the answer is registered or the response deadline has passed, whichever comes first.
 5. When a party does not answer in time, the arbiter decides from what it has. Silence of one party does not make the other party win.
-6. When the arbiter does not decide by the decision deadline, `on_no_decision` applies: the charge is accepted in full or rejected.
+6. When the arbiter does not decide before the decision deadline, the registry registers a `no_decision` record (7.5) and `on_no_decision` applies: the charge is accepted in full or rejected.
 
 When the Terms have no `dispute` block, a `contest` by the client rejects the charge, and that is final.
 
@@ -603,9 +695,9 @@ The agreement ends at the earliest of:
 
 - `term.ends_at`, when the Terms have it;
 - the registration of an `end` event plus `notice_period`, or the registration itself in the case in 8.4;
-- the moment when `dormancy_period` has passed with no registered charge. A `note` event does not restart this period.
+- the registration of a `dormant` record. The registry registers it when `dormancy_period` has passed with no registered charge (7.5). A `note` event does not restart this period.
 
-After the end, the registry MUST refuse new `open` events and new charges. The end stops only new work. Events about registered charges (`accept`, `contest`, `note`, `decide`) are still registered, and the deadlines of those charges still run, until every charge has a final state.
+After the end, the registry MUST refuse new `open` events and new charges. The end stops only new work. Events about registered charges (`accept`, `contest`, `note`, `decide`) and the `silence` and `no_decision` records of the registry are still registered, and the deadlines of those charges still run, until every charge has a final state.
 
 ## 9. The registry
 
@@ -616,11 +708,14 @@ The registry MUST:
 1. check each document against the JSON profile (2.2) and the members of its type;
 2. check the hash and the signatures (3.1, 3.2);
 3. check every hash that the document points to: the target is registered and belongs to the same agreement;
-4. run the checks of the type: 5.1 and 5.9 for Terms, 6.4 for a Charge, 7.2 and 7.3 for an Event;
+4. run the checks of the type: 5.1 and 5.9 for Terms, 6.4 for a Charge, 7.2 to 7.4 for an Event;
 5. refuse a document that fails a check, and register nothing of it;
-6. register an accepted document: record `registered_at` and sign it (3.3);
-7. keep the records in the order of registration;
-8. give each party of the agreement every record of the agreement.
+6. register an accepted document: give it the next order number of the agreement, record `registered_at` and sign both (3.3);
+7. register its own record when a deadline passes with no answer, before any other document of the agreement (7.5);
+8. keep the records in the order of registration;
+9. give each party of the agreement every record of the agreement.
+
+The registry is responsible for its speed and for its honesty. The client and the provider select the registry when they sign the Terms ([section 11](#11-security-and-privacy)).
 
 The registry does not judge the work. It checks what a machine can check. The quality of a delivery is the business of the client and, in a dispute, of the arbiter.
 
@@ -641,8 +736,9 @@ A fee of a registry or a marketplace is not a member of the Terms. A registry ca
 
 - **The signature covers a bare hash.** A key that also signs other things can be asked to sign 32 bytes that are an OSA hash. A prefix that marks the purpose of the signature is necessary before real use. See open issue 2.
 - **No key rotation.** The keys of the parties are fixed for all versions of an agreement. A party that loses its key cannot sign under the agreement. A stolen key signs valid documents.
-- **The registry sets the time.** Deadlines count from `registered_at`, not from the clock of a party. A registry can delay or refuse a document. It cannot make a document of a party, because it does not have the party's key, and its own signature ties it to each time that it recorded. Each party SHOULD keep its copies of all records.
-- **Order inside one second.** Moments are whole seconds, so `registered_at` alone does not order two documents of the same second. See open issue 3.
+- **The registry sets the time and the order.** Deadlines count from `registered_at`, not from the clock of a party, and the order of the records is the order of the numbers that the registry gives. A registry can delay a document, hold it or refuse it, and it can register its own record late. This is not a defect of the format. The registry is responsible for its speed and for its honesty, and the client and the provider select the registry when they sign the Terms. No rule extends a deadline when the registry is slow or not available.
+- **What the registry cannot do.** It cannot make a document of a party, because it does not have the party's key. Its own signature ties it to each order number and each time that it recorded: two registrations with the same number in one agreement and with different documents are proof against it. Each party SHOULD keep its copies of all records.
+- **Time zone data.** Calendar units and schedules are computed with the IANA time zone database (2.4). A new release of the database can change the rules of a zone for a future date. Two implementations with different releases can then compute different deadlines from the same documents. This draft does not say which release applies. This is a known limit. An agreement with `UTC` as its `term.timezone` does not have it.
 - **Replay.** `terms_hash` in every Charge and Event ties the signature to one exact Terms version. The ids make a repeated document harmless (3.4).
 - **Unknown members.** A document with an unknown member is refused. A signed document can therefore not carry a meaning that one side reads and the other side ignores. Data in `extensions` is signed too, and the layer that defines it says what it means.
 - **What is visible.** The documents show the parties, the prices, the amounts and the times to the registry and to anyone who gets the records. The content of the work is not in them. The salt in a manifest stops guessing a short text from its hash.
@@ -650,24 +746,24 @@ A fee of a registry or a marketplace is not a member of the Terms. A registry ca
 
 ## 12. Open issues
 
-The text above is the current draft. These points are not final, and several of them can change the bytes that are hashed and signed.
+The text above is the current draft. These points are not final, and several of them can change the bytes that are hashed and signed. A closed issue keeps its number, because other text names the issues by number.
 
 1. **Encoding of hashes, keys and signatures.** The draft uses hex for hashes and `ed25519:` with base58 for keys and signatures, and signs the hash. The alternative is JWS with a detached payload over the canonical form, which also allows other key types.
 2. **Purpose prefix for signatures.** A signature over a bare hash is not safe with a key that signs other data. Wallet standards for signed messages add a prefix for this reason.
-3. **Order number in the registration.** `registered_at` has whole seconds. A number that the registry counts up for each agreement would give a strict order.
-4. **When an `open` event is necessary.** One reading: only for a service with a `delivery_period` and no schedule, to start the deadline. Another reading: before every unit of work, also for each scheduled unit and each statement period, so that a registry with escrow can lock the money at that moment. The answer also decides if a scheduled charge carries `scheduled_at`, `event_hash` or both, if an `open` event names its scheduled unit, and how many charges can point to one `open` event. The flows in [`docs/flows.md`](../docs/flows.md) use the second reading.
-5. **How an Event names a statement.** A statement has no hash. Candidates: the members `service` and `statement_at` (the moment the period closed) in the Event, or the `event_hash` of the `open` event of that period.
+3. **Order number in the registration.** Closed on 15 December 2026. The registration has the member `sequence` (3.3).
+4. **When an `open` event is necessary.** Closed on 15 December 2026. Each Charge names an `open` event, and the `open` event of a scheduled unit names the unit in `scheduled_at` (6.3, 7.4).
+5. **How an Event names a statement.** A statement has no hash. Candidates: the members `service` and `statement_at` (the moment the period closed) in the Event, or the `event_hash` of the `open` event of that period. The same question applies to the `silence` record of a statement.
 6. **Cancel of one late unit by the client.** In this draft only the provider cancels. A client that does not want one late unit contests its charge or ends the agreement.
 7. **`body_hash` in `contest` and `decide`.** The draft makes it required.
 8. **Redo after a decision.** A `decide` event that awards zero and gives the provider a new deadline for the same unit is not in the draft.
-9. **Receipts and fees.** A record of each money movement, with the fee that the registry took and the hash of its published fee schedule, signed by the registry. It needs `registry` as a value of `issued_by`.
+9. **Receipts and fees.** A record of each money movement, with the fee that the registry took and the hash of its published fee schedule, signed by the registry. The value `registry` of `issued_by` exists only for the four kinds in 7.5, so a receipt needs a new kind.
 10. **Encryption of private content.** The draft leaves it to a layer. Every hash is over clear text, so the people who can read the content can change later.
 11. **Parties with no key of their own.** How a product signs for a user who holds no key, and what such a signature proves.
 12. **Pause.** The draft has no way to suspend an agreement and resume it.
 13. **Part acceptance by the client.** In the draft the client accepts or contests a whole charge. Only the arbiter can award a part.
 14. **Work that is open when the agreement ends**, and the time limit for a provider's contest of a rejection by silence.
 15. **Formats of `parties.*.id`, `registry.id` and `asset.id`.** Free strings in the draft.
-16. **The recurrence rule profile.** Which parts of RFC 5545 are allowed in `schedule_rrule`, and a set of test cases for the month end and for clock changes.
+16. **The recurrence rule profile.** Which parts of RFC 5545 are allowed in `schedule_rrule`. Section 2.4 gives the rules for the month end and for clock changes, and a set of test cases for them is still missing.
 17. **Rules that are drafted but not yet tested by an implementation:** the amendment rules in 5.9, the counted amounts in 8.2, the end with no notice in 8.4, the timing of a dispute in 8.5.
 
 Comments are welcome as issues in the repository.

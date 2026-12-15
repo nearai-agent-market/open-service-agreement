@@ -16,9 +16,9 @@ An agreement is a set of documents of three types. No document changes after it 
 |---|---|---|
 | **Terms** | the client and the provider | The agreement: the parties, the work, the price, the limits, the deadlines. |
 | **Charge** | the provider | A claim for finished work: the service, the amount, the hash of the result. |
-| **Event** | one party or the arbiter | A statement: the work starts, a charge is accepted or contested, the agreement ends. |
+| **Event** | one party, the arbiter or the registry | A statement: the work starts, a charge is accepted or contested, a deadline passed with no answer, the agreement ends. |
 
-A fourth role, the **registry**, checks each document, records the time and signs that. Deadlines count from the time of the registry, not from the clock of a party.
+A fourth role, the **registry**, checks each document, gives it an order number, records the time and signs that. Deadlines count from the time of the registry, not from the clock of a party. When a deadline passes with no answer, the registry registers its own record, so that silence is also a document.
 
 One job with no dispute takes four documents:
 
@@ -47,8 +47,9 @@ OSA does not move money, hold money, find a provider or store the work. A produc
 | [`spec/osa-0.1.md`](spec/osa-0.1.md) | The specification: the types, the three documents, the rules, the duties of the registry, the open issues. |
 | [`schema/osa-0.1.schema.json`](schema/osa-0.1.schema.json) | JSON Schema (2020-12) for Terms, Charge, Event, a record and a manifest. |
 | [`docs/flows.md`](docs/flows.md) | Four flows with sequence diagrams: one job, a weekly job, a disputed job, pay per request. |
-| [`examples/single-job`](examples/single-job) | The records of one job, with real hashes and Ed25519 signatures made from test keys. |
-| [`tools`](tools) | A script that builds the example and a script that checks it. |
+| [`examples/single-job`](examples/single-job) | The records of one job that the client accepts, with real hashes and Ed25519 signatures made from test keys. |
+| [`examples/silent-acceptance`](examples/silent-acceptance) | The records of the same job when the client does not answer: the registry registers a `silence` record. |
+| [`tools`](tools) | A script that builds the examples, a script that checks them, and the tests of that script. |
 
 ## A first look at the Terms
 
@@ -76,7 +77,7 @@ The part of the Terms that describes a weekly article at 20 USDC, with a total c
 
 Money is a string in the smallest unit of the asset (`"20000000"` is 20 USDC). A moment is in UTC. A length of time is a unit and a count.
 
-## Check the example
+## Check the examples
 
 The check needs Python 3.10 or later.
 
@@ -92,7 +93,32 @@ python3 -m venv .venv
 .venv/bin/python tools/verify.py
 ```
 
-The script checks each record against the schema, computes every hash again, checks every signature, and checks the files against the manifests. It does not check period caps or deadlines.
+```bash
+.venv/bin/python -m unittest discover -s tools
+```
+
+The first script reads the records of each example in the order of registration and applies the rules of the specification, as a registry does. It stops at the first record that breaks a rule and prints `FAIL` with the cause. The second command runs the tests: record sets that the script must accept, and record sets with one error each that it must refuse.
+
+The script checks these things:
+
+- the JSON profile: no member written two times, no fraction, no `null`, and each document, record and manifest against the schema;
+- every hash, every signature and the signers of each document type;
+- the registration: the order numbers 1, 2, 3 with no gap, times that do not go back, and the signature of the registry over the hash, the number and the time;
+- the Terms versions: the chain of `previous_hash`, the members that cannot change, the times in sections 5.1 and 5.9;
+- each Charge: its `open` event, its `terms_hash`, the amount, and the limits of its service and of the agreement (`charge_cap`, `period_caps`, `total_cap`) with the counted amounts of section 8.2;
+- each `open` event: `scheduled_at` for a service with a schedule, one `open` event for a scheduled unit and for a statement period, one charge at a time in mode `acceptance`;
+- each other Event: its author, the document that it points to, its `terms_hash` and the state of the charge;
+- the deadlines with the calendar rules of section 2.4, the records of the registry (`silence`, `no_decision`, `late`, `dormant`) and their order, and the end of the agreement;
+- the files of each manifest.
+
+The script does not check these things:
+
+- that a `scheduled_at` is an occurrence of the `schedule_rrule`. The script has no library for recurrence rules. It checks only that the moment is in the term of the agreement and not after the registration of the `open` event.
+- that a `late` record exists for a scheduled unit that never gets an `open` event. The script cannot list the scheduled units. It does check such a record when the record is there, and it does ask for the record when an `open` event for the unit comes at or after the delivery deadline.
+- an Event about a statement in mode `statement`. An `accept`, a `contest` or a `silence` for a statement fails with the words "cannot check", because the specification does not say how an Event names a statement (open issue 5).
+- the other points that section 12 of the specification leaves open.
+
+The script uses the time zone database of the computer. It is a check of the examples and of the text. It is not a registry, and a pass does not make a set of records safe for real money.
 
 ## Contribute
 

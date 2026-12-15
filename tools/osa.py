@@ -1,5 +1,8 @@
+import calendar
+import datetime
 import hashlib
 import json
+import zoneinfo
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -8,6 +11,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 KEY_PREFIX = "ed25519:"
 MAX_INTEGER = 2**53 - 1
+
+MOMENT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+EXACT_SECONDS = {"second": 1, "minute": 60, "hour": 3600}
+# No calendar unit is longer than this many seconds. The value finds a window with few steps.
+LONGEST_SECONDS = {"day": 90_000, "week": 7 * 90_000, "month": 31 * 90_000, "year": 366 * 90_000}
 
 
 def b58encode(data: bytes) -> str:
@@ -23,7 +31,10 @@ def b58encode(data: bytes) -> str:
 def b58decode(text: str) -> bytes:
     number = 0
     for char in text:
-        number = number * 58 + B58_ALPHABET.index(char)
+        digit = B58_ALPHABET.find(char)
+        if digit < 0:
+            raise ValueError(f"{char!r} is not a base58 character")
+        number = number * 58 + digit
     body = number.to_bytes((number.bit_length() + 7) // 8, "big")
     leading_zeros = len(text) - len(text.lstrip("1"))
     return b"\0" * leading_zeros + body
@@ -57,8 +68,18 @@ def document_hash(document) -> str:
     return sha256_hex(canonical(document))
 
 
-def registration_hash(doc_hash: str, registered_at: str) -> str:
-    return document_hash({"hash": doc_hash, "registered_at": registered_at})
+def registration_hash(doc_hash: str, sequence: int, registered_at: str) -> str:
+    return document_hash({"hash": doc_hash, "registered_at": registered_at, "sequence": sequence})
+
+
+def public_key_bytes(public_key: str) -> bytes:
+    """Return the 32 bytes of a public key, or raise ValueError when the text is not such a key."""
+    if not public_key.startswith(KEY_PREFIX):
+        raise ValueError("a public key starts with ed25519:")
+    data = b58decode(public_key.removeprefix(KEY_PREFIX))
+    if len(data) != 32:
+        raise ValueError("an Ed25519 public key is 32 bytes long")
+    return data
 
 
 def public_key_text(private_key: Ed25519PrivateKey) -> str:
@@ -71,9 +92,55 @@ def sign_hash(private_key: Ed25519PrivateKey, hex_hash: str) -> str:
 
 
 def signature_is_valid(public_key: str, signature: str, hex_hash: str) -> bool:
-    key = Ed25519PublicKey.from_public_bytes(b58decode(public_key.removeprefix(KEY_PREFIX)))
+    key = Ed25519PublicKey.from_public_bytes(public_key_bytes(public_key))
+    if not signature.startswith(KEY_PREFIX):
+        return False
+    signature_bytes = b58decode(signature.removeprefix(KEY_PREFIX))
+    if len(signature_bytes) != 64:
+        return False
     try:
-        key.verify(b58decode(signature.removeprefix(KEY_PREFIX)), bytes.fromhex(hex_hash))
+        key.verify(signature_bytes, bytes.fromhex(hex_hash))
     except InvalidSignature:
         return False
     return True
+
+
+def parse_moment(text: str) -> datetime.datetime:
+    return datetime.datetime.strptime(text, MOMENT_FORMAT).replace(tzinfo=datetime.timezone.utc)
+
+
+def format_moment(moment: datetime.datetime) -> str:
+    return moment.astimezone(datetime.timezone.utc).strftime(MOMENT_FORMAT)
+
+
+def add_period(moment: datetime.datetime, period: dict, timezone: str, times: int = 1) -> datetime.datetime:
+    """Add a period to a moment `times` times in one step, as section 2.4 says."""
+    unit, count = period["unit"], period["count"] * times
+    if unit in EXACT_SECONDS:
+        return moment + datetime.timedelta(seconds=EXACT_SECONDS[unit] * count)
+    zone = zoneinfo.ZoneInfo(timezone)
+    local = moment.astimezone(zone)
+    date = local.date()
+    if unit in ("day", "week"):
+        date += datetime.timedelta(days=count * (7 if unit == "week" else 1))
+    else:
+        month_index = date.year * 12 + date.month - 1 + count * (12 if unit == "year" else 1)
+        year, month = month_index // 12, month_index % 12 + 1
+        date = datetime.date(year, month, min(date.day, calendar.monthrange(year, month)[1]))
+    # fold=0 gives the two rules of section 2.4: a local time that does not exist takes the offset
+    # before the gap, and a local time that occurs two times is the first occurrence.
+    wall = datetime.datetime.combine(date, local.time(), tzinfo=zone).replace(fold=0)
+    return wall.astimezone(datetime.timezone.utc)
+
+
+def window_of(start: datetime.datetime, period: dict, timezone: str, moment: datetime.datetime):
+    """Return the start and the end of the repeating window that contains the moment."""
+    if moment < start:
+        raise ValueError("the moment is before the start of the first window")
+    unit = period["unit"]
+    seconds = (moment - start).total_seconds()
+    longest = EXACT_SECONDS.get(unit) or LONGEST_SECONDS[unit]
+    index = int(seconds // (longest * period["count"]))
+    while add_period(start, period, timezone, index + 1) <= moment:
+        index += 1
+    return add_period(start, period, timezone, index), add_period(start, period, timezone, index + 1)

@@ -1,0 +1,28 @@
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the tools
+        run: pip install -r tools/requirements.txt
+      - name: Build the examples again and compare
+        run: |
+          python tools/build_example.py
+          git diff --exit-code -- examples
+      - name: Check the examples
+        run: python tools/verify.py
+      - name: Run the tests
+        run: python -m unittest discover -s tools -v
