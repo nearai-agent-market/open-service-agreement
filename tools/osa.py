@@ -15,6 +15,13 @@ DOCUMENT_MARKER = b"osa:document:"
 REGISTRATION_MARKER = b"osa:registration:"
 MAX_INTEGER = 2**53 - 1
 
+# The curve of Ed25519 (RFC 8032, section 5.1): -x^2 + y^2 = 1 + d x^2 y^2 over the integers modulo the prime.
+FIELD_PRIME = 2**255 - 19
+CURVE_D = -121665 * pow(121666, -1, FIELD_PRIME) % FIELD_PRIME
+SQRT_OF_MINUS_ONE = pow(2, (FIELD_PRIME - 1) // 4, FIELD_PRIME)
+NEUTRAL_POINT = (0, 1)
+Point = tuple[int, int]
+
 MOMENT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 EXACT_SECONDS = {"second": 1, "minute": 60, "hour": 3600}
 # No calendar unit is longer than this many seconds. The value finds a window with few steps.
@@ -89,13 +96,61 @@ def public_key_bytes(public_key: str) -> bytes:
     return data
 
 
+def decode_point(data: bytes) -> Point | None:
+    """Decode 32 bytes to a point (x, y) of the curve by RFC 8032, section 5.1.3. None when the bytes are no point."""
+    number = int.from_bytes(data, "little")
+    sign, y = number >> 255, number & (2**255 - 1)
+    if y >= FIELD_PRIME:
+        return None
+    x_squared = (y * y - 1) * pow(CURVE_D * y * y + 1, -1, FIELD_PRIME) % FIELD_PRIME
+    x = pow(x_squared, (FIELD_PRIME + 3) // 8, FIELD_PRIME)
+    if (x * x - x_squared) % FIELD_PRIME != 0:
+        x = x * SQRT_OF_MINUS_ONE % FIELD_PRIME
+    if (x * x - x_squared) % FIELD_PRIME != 0:
+        return None
+    if x == 0 and sign == 1:
+        return None
+    if x & 1 != sign:
+        x = FIELD_PRIME - x
+    return x, y
+
+
+def add_points(first: Point, second: Point) -> Point:
+    """The sum of two points of the curve. The formula has no special case, also for a point plus itself."""
+    (x1, y1), (x2, y2) = first, second
+    product = CURVE_D * x1 * x2 * y1 * y2 % FIELD_PRIME
+    x = (x1 * y2 + x2 * y1) * pow(1 + product, -1, FIELD_PRIME) % FIELD_PRIME
+    y = (y1 * y2 + x1 * x2) * pow(1 - product, -1, FIELD_PRIME) % FIELD_PRIME
+    return x, y
+
+
+def multiply_point(point: Point, times: int) -> Point:
+    """The point added to itself `times` times. Zero times gives the neutral element."""
+    result = NEUTRAL_POINT
+    while times:
+        if times & 1:
+            result = add_points(result, point)
+        point = add_points(point, point)
+        times >>= 1
+    return result
+
+
+def check_public_key(public_key: str) -> None:
+    """Raise ValueError when the key breaks the key rule of section 3.2."""
+    point = decode_point(public_key_bytes(public_key))
+    if point is None:
+        raise ValueError("the public key does not decode to a point of the curve")
+    if multiply_point(point, 8) == NEUTRAL_POINT:
+        raise ValueError("the public key is a point of small order")
+
+
 def public_key_text(private_key: Ed25519PrivateKey) -> str:
     raw = private_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     return KEY_PREFIX + b58encode(raw)
 
 
 def signed_message(marker: bytes, hex_hash: str) -> bytes:
-    """The bytes that a signature covers: the marker, then the 32 bytes of the hash."""
+    """The bytes that a signature of the OSA scheme covers: the marker, then the 32 bytes of the hash."""
     return marker + bytes.fromhex(hex_hash)
 
 
@@ -111,14 +166,6 @@ def sign_document(private_key: Ed25519PrivateKey, doc_hash: str) -> str:
 def sign_registration(private_key: Ed25519PrivateKey, hex_hash: str) -> str:
     """The signature of the registry in a registration. `hex_hash` is the registration hash."""
     return sign(private_key, signed_message(REGISTRATION_MARKER, hex_hash))
-
-
-def document_signature_is_valid(public_key: str, signature: str, doc_hash: str) -> bool:
-    return signature_is_valid(public_key, signature, signed_message(DOCUMENT_MARKER, doc_hash))
-
-
-def registration_signature_is_valid(public_key: str, signature: str, hex_hash: str) -> bool:
-    return signature_is_valid(public_key, signature, signed_message(REGISTRATION_MARKER, hex_hash))
 
 
 def signature_is_valid(public_key: str, signature: str, message: bytes) -> bool:

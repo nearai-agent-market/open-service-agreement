@@ -6,6 +6,9 @@ registry does, and stops at the first record that the specification refuses. The
 must be in the order of the chain of registrations: the registration of each record names the
 registration of the record before it.
 
+It knows only the OSA scheme of signatures. It refuses Terms that permit a scheme of a layer,
+because it cannot check a signature in such a scheme.
+
 It does not check these things:
 - that a `scheduled_at` is an occurrence of the `schedule_rrule` of its service;
 - that a `late` record exists for a scheduled unit that never got an `open` event;
@@ -17,6 +20,7 @@ import json
 import pathlib
 import sys
 import zoneinfo
+from collections.abc import Callable
 
 from jsonschema import Draft202012Validator
 
@@ -28,6 +32,8 @@ REGISTRY_KINDS = ("silence", "no_decision", "late", "dormant")
 LIVE_STATES = ("pending", "accepted", "contested", "decided")
 MOMENT_MEMBERS = ("offer_expires_at", "effective_at", "starts_at", "ends_at", "scheduled_at", "issued_at", "registered_at")
 BAD_INPUT = (ValueError, KeyError, TypeError, OverflowError, RecursionError)
+# A signature scheme of a layer: the function gives the signed message from the marker and the hash in hex.
+Scheme = Callable[[bytes, str], bytes]
 
 
 class Failure(Exception):
@@ -108,13 +114,14 @@ def rate_of(terms: dict, service: str) -> dict:
     return rates[0]
 
 
-def public_key_of(role: str, terms: dict) -> str:
+def key_holder(role: str, terms: dict) -> dict:
+    """The object of the Terms that has the key of a role and the list of its other signature schemes."""
     if role == "registry":
-        return terms["registry"]["public_key"]
+        return terms["registry"]
     if role == "arbiter":
         require("dispute" in terms, "the Terms name no arbiter")
-        return terms["dispute"]["arbiter"]["public_key"]
-    return terms["parties"][role]["public_key"]
+        return terms["dispute"]["arbiter"]
+    return terms["parties"][role]
 
 
 def scheduled_moment(terms: dict, scheduled_at: str) -> datetime.datetime:
@@ -180,7 +187,8 @@ class Contest:
 class Agreement:
     """The state of one agreement, computed from its records in the order of registration."""
 
-    def __init__(self) -> None:
+    def __init__(self, schemes: dict[str, Scheme] | None = None) -> None:
+        self.schemes = schemes or {}
         self.agreement_id = None
         self.versions: list[Version] = []
         self.documents: dict[str, dict] = {}
@@ -293,9 +301,9 @@ class Agreement:
         roles = [item["role"] for item in record["signatures"]]
         require(sorted(roles) == sorted(signers), f"the signers must be {signers}, one time each")
         for item in record["signatures"]:
-            valid = osa.document_signature_is_valid(public_key_of(item["role"], terms), item["signature"], doc_hash)
+            valid = self.signature_is_valid(item["role"], terms, item, osa.DOCUMENT_MARKER, doc_hash)
             require(valid, f"the {item['role']} signature is not valid")
-        valid = osa.registration_signature_is_valid(terms["registry"]["public_key"], registration["signature"], registration_hash)
+        valid = self.signature_is_valid("registry", terms, registration, osa.REGISTRATION_MARKER, registration_hash)
         require(valid, "the registration signature is not valid")
 
         if document["type"] == "terms":
@@ -317,6 +325,18 @@ class Agreement:
         self.last_registered = moment
         self.registrations.append(registration_hash)
 
+    def signature_is_valid(self, role: str, terms: dict, signed: dict, marker: bytes, hex_hash: str) -> bool:
+        """Check one signature. `signed` has the `signature` and, for a scheme of a layer, the `signature_scheme`."""
+        holder = key_holder(role, terms)
+        scheme = signed.get("signature_scheme")
+        if scheme is None:
+            message = osa.signed_message(marker, hex_hash)
+        else:
+            permitted = scheme in holder.get("signature_schemes", [])
+            require(permitted, f"the scheme {scheme} is not in signature_schemes of the {role}")
+            message = self.schemes[scheme](marker, hex_hash)
+        return osa.signature_is_valid(holder["public_key"], signed["signature"], message)
+
     # Terms
 
     def check_terms(self, document: dict) -> dict:
@@ -337,9 +357,11 @@ class Agreement:
             keys["dispute.arbiter"] = document["dispute"]["arbiter"]
         for name, party in keys.items():
             try:
-                osa.public_key_bytes(party["public_key"])
+                osa.check_public_key(party["public_key"])
             except ValueError as error:
                 raise Failure(f"{name}.public_key: {error}") from None
+            for scheme in party.get("signature_schemes", []):
+                require(scheme in self.schemes, f"{name}.signature_schemes: the script cannot check the scheme {scheme}")
         try:
             zoneinfo.ZoneInfo(document["term"]["timezone"])
         except (zoneinfo.ZoneInfoNotFoundError, ValueError):
@@ -618,11 +640,12 @@ def check_manifests(folder: pathlib.Path, data: dict) -> None:
             require(osa.sha256_hex(content) == entry["hash"], f"file {name}: the hash does not match")
 
 
-def check_folder(folder: pathlib.Path) -> int:
+def check_folder(folder: pathlib.Path, schemes: dict[str, Scheme] | None = None) -> int:
+    """Check the records of one folder. `schemes` gives the schemes of layers that the caller can check, by name."""
     data = load_json(folder / "records.json")
     shape = isinstance(data, dict) and isinstance(data.get("records"), list) and isinstance(data.get("manifests"), dict)
     require(shape, "records.json must have a list `records` and an object `manifests`")
-    agreement = Agreement()
+    agreement = Agreement(schemes)
     for index, record in enumerate(data["records"], start=1):
         try:
             agreement.register(record)

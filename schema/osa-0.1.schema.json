@@ -39,7 +39,7 @@
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
     "public_key": {
-      "description": "Ed25519 public key: the prefix and 32 bytes in base58.",
+      "description": "Ed25519 public key: the prefix and 32 bytes in base58. The schema cannot check the key rule of section 3.2: the bytes decode to a point of the curve, and the point does not have small order.",
       "type": "string",
       "pattern": "^ed25519:[1-9A-HJ-NP-Za-km-z]{32,44}$"
     },
@@ -47,6 +47,12 @@
       "description": "Ed25519 signature: the prefix and 64 bytes in base58.",
       "type": "string",
       "pattern": "^ed25519:[1-9A-HJ-NP-Za-km-z]{64,88}$"
+    },
+    "signature_scheme": {
+      "description": "The name of a signature scheme that a layer describes. The OSA scheme has no name, and a name that starts with osa is reserved.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+      "not": { "pattern": "^osa" }
     },
     "value": {
       "description": "A value of the JSON profile: no null, no fraction, integers from 0 to 2^53 - 1.",
@@ -64,10 +70,17 @@
       "additionalProperties": { "$ref": "#/$defs/value" }
     },
     "party": {
+      "description": "An object of Terms that has a key: a party, the arbiter or the registry. signature_schemes gives the schemes of layers that are permitted for the key. The OSA scheme is always permitted and is not in the list.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1 },
-        "public_key": { "$ref": "#/$defs/public_key" }
+        "public_key": { "$ref": "#/$defs/public_key" },
+        "signature_schemes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/signature_scheme" }
+        }
       },
       "required": ["id", "public_key"],
       "additionalProperties": false
@@ -436,7 +449,7 @@
       ]
     },
     "record": {
-      "description": "A document with its hash, the signatures of its authors and the registration by the registry. A signature covers a marker and a hash. The marker is not written in the record.",
+      "description": "A document with its hash, the signatures of its authors and the registration by the registry. In the OSA scheme, a signature covers a marker and a hash, and the marker is not written in the record. signature_scheme is absent for the OSA scheme. No hash includes signature_scheme.",
       "type": "object",
       "properties": {
         "document": {
@@ -454,7 +467,8 @@
             "type": "object",
             "properties": {
               "role": { "enum": ["client", "provider", "arbiter", "registry"] },
-              "signature": { "$ref": "#/$defs/signature" }
+              "signature": { "$ref": "#/$defs/signature" },
+              "signature_scheme": { "$ref": "#/$defs/signature_scheme" }
             },
             "required": ["role", "signature"],
             "additionalProperties": false
@@ -467,7 +481,8 @@
             "hash": { "$ref": "#/$defs/hash" },
             "previous_hash": { "$ref": "#/$defs/hash" },
             "registered_at": { "$ref": "#/$defs/moment" },
-            "signature": { "$ref": "#/$defs/signature" }
+            "signature": { "$ref": "#/$defs/signature" },
+            "signature_scheme": { "$ref": "#/$defs/signature_scheme" }
           },
           "required": ["hash", "registered_at", "signature"],
           "additionalProperties": false

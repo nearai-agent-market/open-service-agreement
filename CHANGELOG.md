@@ -10,6 +10,8 @@ Records and signatures:
 
 - In a record, the member `hash` has the new name `document_hash`. The member `hash` of the registration keeps its name.
 - The signed message has a marker before the 32 bytes of the hash: `osa:document:` for each signature under Terms, a Charge or an Event, and `osa:registration:` for the signature of the registry in a registration. The marker is not written in a record, and it has no version. A signer computes the hash from the document and does not sign a hash that it received. Open issue 2 is closed.
+- A layer can describe a signature scheme. A scheme changes only the signed message. The scheme of this specification is the OSA scheme, and it has no name in a record. The optional member `signature_scheme` is adjacent to a signature, in an entry of `signatures` and in the registration. The optional list `signature_schemes` in `parties.client`, `parties.provider`, `dispute.arbiter` and `registry` gives the other schemes that are permitted for that key. The new members are optional, so they break no record.
+- A public key in Terms must decode to a point of the curve, and the point must not have small order. The registry refuses Terms that have a key that breaks this rule.
 
 Registration and silence:
 
@@ -33,6 +35,7 @@ Schema and tools:
 - The schema states more rules of the text: the JSON profile inside `extensions`, the largest integer, the pointers of each Event kind, the signers of each document type, the fields of a moment, `schedule_rrule` with no `COUNT` and no `UNTIL`, `term.ends_at` for one statement over the whole term, plain file names in a manifest.
 - The specification states the constraints that were only in the schema: strings are not empty, `period_caps` has an entry, the lengths of keys and signatures in base58, plain file names.
 - `tools/verify.py` registers the records one by one and applies the rules: versions, limits, states, deadlines, the records of the registry, the end of the agreement. It refuses a member written two times and a number that is not an integer, and bad input gives a `FAIL` line, not a traceback. `README.md` lists what it checks and what it does not check.
+- `tools/osa.py` has the point arithmetic for the key rule, with no new dependency. `tools/verify.py` knows only the OSA scheme, and it refuses Terms that permit a different scheme.
 - `tools/test_verify.py` has record sets that must pass and record sets that must fail. A workflow builds the examples, runs the check and runs the tests on each pull request.
 - A second example, `examples/silent-acceptance`. The four documents of `examples/single-job` did not change; their signatures and their registrations did.
 - `docs/flows.md`: the time zone of each flow, the step numbers of flow 3, the `silence` record in each flow with acceptance by silence, the `open` event of each Monday and of each week.

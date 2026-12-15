@@ -6,6 +6,7 @@ and not for a signature.
 """
 import contextlib
 import copy
+import functools
 import hashlib
 import io
 import itertools
@@ -15,7 +16,7 @@ import sys
 import tempfile
 import unittest
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 import build_example as build
 import osa
@@ -34,6 +35,68 @@ DORMANCY_DEADLINE = "2027-01-18T08:00:00Z"
 # With `weekly`: the term starts on Monday 11 January at 10:00 in Kyiv, so the units are the Mondays at 08:00 UTC.
 MONDAY_1 = "2027-01-11T08:00:00Z"
 MONDAY_2 = "2027-01-18T08:00:00Z"
+
+
+# The order of the base point of Ed25519 (RFC 8032, section 5.1).
+BASE_POINT_ORDER = 2**252 + 27742317777372353535851937790883648493
+
+
+def encode_point(point: osa.Point) -> bytes:
+    """The 32 bytes of a point (RFC 8032, section 5.1.2): y, and the lowest bit of x in the highest bit."""
+    x, y = point
+    return (y | (x & 1) << 255).to_bytes(32, "little")
+
+
+def key_text(data: bytes) -> str:
+    return "ed25519:" + osa.b58encode(data)
+
+
+def order_of(point: osa.Point) -> int:
+    return next(order for order in (1, 2, 4, 8) if osa.multiply_point(point, order) == osa.NEUTRAL_POINT)
+
+
+@functools.cache
+def small_order_points() -> dict[int, list[osa.Point]]:
+    """The eight points of small order, by their order.
+
+    No encoding is written here. A point of the curve times the order of the base point is a point
+    of small order. The function takes points until one result has the order 8. The eight multiples
+    of that result are all the points of small order.
+    """
+    for y in range(2, 200):
+        point = osa.decode_point(y.to_bytes(32, "little"))
+        if point is None:
+            continue
+        result = osa.multiply_point(point, BASE_POINT_ORDER)
+        if osa.multiply_point(result, 4) != osa.NEUTRAL_POINT:
+            break
+    else:
+        raise AssertionError("no point gives a result of the order 8")
+    points: dict[int, list[osa.Point]] = {}
+    for times in range(8):
+        multiple = osa.multiply_point(result, times)
+        points.setdefault(order_of(multiple), []).append(multiple)
+    return points
+
+
+def scheme_message(marker: bytes, hex_hash: str) -> bytes:
+    """The signed message of the scheme `test`. Only these tests have this scheme."""
+    return b"scheme of the tests\n" + marker + bytes.fromhex(hex_hash)
+
+
+SCHEMES = {"test": scheme_message}
+
+
+def schemes_of(*roles: str):
+    """Terms that permit the scheme `test` for the key of each of these roles."""
+
+    def change(terms: dict, ledger: build.Ledger) -> None:
+        for role in roles:
+            if role == "arbiter":
+                with_dispute(terms, ledger)
+            verify.key_holder(role, terms)["signature_schemes"] = ["test"]
+
+    return change
 
 
 def with_dispute(terms: dict, ledger: build.Ledger) -> None:
@@ -74,8 +137,9 @@ def per_message(terms: dict, ledger: build.Ledger) -> None:
 class Scenario:
     """One agreement that a test builds record by record."""
 
-    def __init__(self, folder: pathlib.Path, *changes, registered_at: str = SIGNED) -> None:
+    def __init__(self, folder: pathlib.Path, *changes, registered_at: str = SIGNED, schemes: dict | None = None) -> None:
         self.folder = folder
+        self.schemes = schemes
         self.ledger = build.Ledger(AGREEMENT)
         self.ids = itertools.count(1)
         self.manifests: dict = {}
@@ -132,7 +196,7 @@ class Scenario:
 
     def check(self) -> int:
         self.write()
-        return verify.check_folder(self.folder)
+        return verify.check_folder(self.folder, self.schemes)
 
 
 class Case(unittest.TestCase):
@@ -467,6 +531,220 @@ class Records(Case):
         first = scenario.job()
         scenario.ledger.register(first["document"], CHARGED)
         self.assertFails(scenario, "registered two times")
+
+
+class Keys(Case):
+    """The key rule of section 3.2: a public key is a point of the curve, and the point does not have small order."""
+
+    def base_point(self) -> osa.Point:
+        y = 4 * pow(5, -1, osa.FIELD_PRIME) % osa.FIELD_PRIME
+        return osa.decode_point(y.to_bytes(32, "little"))
+
+    def assertOnCurve(self, point: osa.Point) -> None:
+        x, y = point
+        self.assertEqual((y * y - x * x) % osa.FIELD_PRIME, (1 + osa.CURVE_D * x * x * y * y) % osa.FIELD_PRIME)
+
+    def assertKeyFails(self, data: bytes, text: str) -> None:
+        with self.assertRaises(ValueError) as caught:
+            osa.check_public_key(key_text(data))
+        self.assertIn(text, str(caught.exception))
+
+    def test_the_base_point_times_its_order_is_the_neutral_element(self) -> None:
+        base = self.base_point()
+        self.assertOnCurve(base)
+        self.assertEqual(base[0] % 2, 0)
+        self.assertEqual(osa.multiply_point(base, BASE_POINT_ORDER), osa.NEUTRAL_POINT)
+        before = osa.multiply_point(base, BASE_POINT_ORDER - 1)
+        self.assertNotEqual(before, osa.NEUTRAL_POINT)
+        self.assertEqual(osa.add_points(before, base), osa.NEUTRAL_POINT)
+        self.assertEqual(osa.multiply_point(base, 0), osa.NEUTRAL_POINT)
+        self.assertEqual(osa.decode_point(encode_point(base)), base)
+
+    def test_the_arithmetic_gives_the_public_key_of_the_library(self) -> None:
+        # RFC 8032, section 5.1.5: the public key is the base point times a number made from the private key.
+        for name in ("one", "two", "three"):
+            seed = hashlib.sha256(f"key arithmetic/{name}".encode()).digest()
+            digest = hashlib.sha512(seed).digest()
+            number = int.from_bytes(digest[:32], "little") & (2**254 - 8) | 2**254
+            public_key = key_text(encode_point(osa.multiply_point(self.base_point(), number)))
+            self.assertEqual(public_key, osa.public_key_text(Ed25519PrivateKey.from_private_bytes(seed)))
+            osa.check_public_key(public_key)
+
+    def test_each_key_of_the_examples_passes(self) -> None:
+        for make in (build.single_job, build.silent_acceptance):
+            _, output = make()
+            terms = output["records"][0]["document"]
+            holders = [terms["parties"]["client"], terms["parties"]["provider"], terms["registry"]]
+            if "dispute" in terms:
+                holders.append(terms["dispute"]["arbiter"])
+            for holder in holders:
+                osa.check_public_key(holder["public_key"])
+        for role in build.ROLES:
+            osa.check_public_key(build.Ledger(AGREEMENT).public_key(role))
+
+    def test_a_key_of_each_small_order(self) -> None:
+        points = small_order_points()
+        self.assertEqual({order: len(found) for order, found in points.items()}, {1: 1, 2: 1, 4: 2, 8: 4})
+        self.assertEqual(points[1], [osa.NEUTRAL_POINT])
+        self.assertEqual(len({point for found in points.values() for point in found}), 8)
+        for order, found in points.items():
+            for point in found:
+                with self.subTest(order=order, point=point):
+                    self.assertOnCurve(point)
+                    self.assertEqual(osa.decode_point(encode_point(point)), point)
+                    self.assertKeyFails(encode_point(point), "the public key is a point of small order")
+
+    def test_a_key_with_y_not_smaller_than_the_prime(self) -> None:
+        for y in (osa.FIELD_PRIME, osa.FIELD_PRIME + 1, 2**255 - 1):
+            for sign in (0, 1):
+                with self.subTest(y=y, sign=sign):
+                    self.assertKeyFails((y | sign << 255).to_bytes(32, "little"), "does not decode to a point of the curve")
+
+    def test_a_key_with_x_zero_and_the_sign_bit(self) -> None:
+        for y in (1, osa.FIELD_PRIME - 1):
+            self.assertEqual(osa.decode_point(y.to_bytes(32, "little")), (0, y))
+            self.assertKeyFails((y | 1 << 255).to_bytes(32, "little"), "does not decode to a point of the curve")
+
+    def test_a_key_that_is_not_a_point_of_the_curve(self) -> None:
+        prime = osa.FIELD_PRIME
+        y = next(y for y in range(2, 200) if osa.decode_point(y.to_bytes(32, "little")) is None)
+        # Euler's criterion: the x^2 that the curve gives for this y is not a square, so no x exists.
+        x_squared = (y * y - 1) * pow(osa.CURVE_D * y * y + 1, -1, prime) % prime
+        self.assertEqual(pow(x_squared, (prime - 1) // 2, prime), prime - 1)
+        self.assertKeyFails(y.to_bytes(32, "little"), "does not decode to a point of the curve")
+
+    def test_terms_with_an_arbiter_key_of_small_order(self) -> None:
+        for order, found in small_order_points().items():
+            def change(terms: dict, ledger: build.Ledger, key: str = key_text(encode_point(found[0]))) -> None:
+                with_dispute(terms, ledger)
+                terms["dispute"]["arbiter"]["public_key"] = key
+
+            with self.subTest(order=order):
+                self.assertFails(self.scenario(change), "record 1: dispute.arbiter.public_key: the public key is a point of small order")
+
+    def test_terms_with_a_weak_key_of_each_role(self) -> None:
+        key = key_text(encode_point(small_order_points()[8][0]))
+        names = {"client": "parties.client", "provider": "parties.provider", "arbiter": "dispute.arbiter", "registry": "registry"}
+        for role, name in names.items():
+            def change(terms: dict, ledger: build.Ledger, role: str = role) -> None:
+                if role == "arbiter":
+                    with_dispute(terms, ledger)
+                verify.key_holder(role, terms)["public_key"] = key
+
+            with self.subTest(role=role):
+                self.assertFails(self.scenario(change), f"record 1: {name}.public_key: the public key is a point of small order")
+
+
+class Schemes(Case):
+    """Signature schemes of a layer (section 3.2). The verifier gets the scheme `test` from these tests."""
+
+    def in_scheme(self, scenario: Scenario, record: dict, role: str) -> dict:
+        """Make the signature of a role under a document again, in the scheme `test`."""
+        item = next(item for item in record["signatures"] if item["role"] == role)
+        message = scheme_message(osa.DOCUMENT_MARKER, record["document_hash"])
+        item["signature"] = osa.sign(scenario.ledger.keys[role], message)
+        item["signature_scheme"] = "test"
+        return item
+
+    def registration_in_scheme(self, scenario: Scenario, record: dict) -> dict:
+        """Make the signature of the registry in a registration again, in the scheme `test`."""
+        registration = record["registration"]
+        message = scheme_message(osa.REGISTRATION_MARKER, registration["hash"])
+        registration["signature"] = osa.sign(scenario.ledger.keys["registry"], message)
+        registration["signature_scheme"] = "test"
+        return registration
+
+    def test_a_signature_in_a_scheme_of_the_list(self) -> None:
+        scenario = self.scenario(schemes_of("client"), schemes=SCHEMES)
+        self.in_scheme(scenario, scenario.event("note", "client", OPENED), "client")
+        self.assertPasses(scenario)
+
+    def test_a_signature_in_a_scheme_that_is_not_in_the_list(self) -> None:
+        scenario = self.scenario(schemes_of("provider"), schemes=SCHEMES)
+        self.in_scheme(scenario, scenario.event("note", "client", OPENED), "client")
+        self.assertFails(scenario, "record 2: the scheme test is not in signature_schemes of the client")
+
+    def test_a_signature_in_a_scheme_when_the_terms_have_no_list(self) -> None:
+        scenario = self.scenario(schemes=SCHEMES)
+        self.in_scheme(scenario, scenario.event("note", "client", OPENED), "client")
+        self.assertFails(scenario, "record 2: the scheme test is not in signature_schemes of the client")
+
+    def test_a_signature_in_the_osa_scheme_when_the_key_has_a_list(self) -> None:
+        scenario = self.scenario(schemes_of("client", "provider", "arbiter", "registry"), schemes=SCHEMES)
+        charge = scenario.job()
+        scenario.event("accept", "client", "2027-01-13T07:15:02Z", charge_hash=charge["document_hash"])
+        self.assertPasses(scenario)
+
+    def test_terms_with_a_scheme_that_the_verifier_does_not_know(self) -> None:
+        names = {"client": "parties.client", "provider": "parties.provider", "arbiter": "dispute.arbiter", "registry": "registry"}
+        for role, name in names.items():
+            with self.subTest(role=role):
+                scenario = self.scenario(schemes_of(role))
+                self.assertFails(scenario, f"record 1: {name}.signature_schemes: the script cannot check the scheme test")
+
+    def test_the_member_with_the_bytes_of_the_osa_scheme(self) -> None:
+        scenario = self.scenario(schemes_of("client"), schemes=SCHEMES)
+        scenario.event("note", "client", OPENED)["signatures"][0]["signature_scheme"] = "test"
+        self.assertFails(scenario, "record 2: the client signature is not valid")
+
+    def test_the_bytes_of_a_scheme_with_no_member(self) -> None:
+        scenario = self.scenario(schemes_of("client"), schemes=SCHEMES)
+        del self.in_scheme(scenario, scenario.event("note", "client", OPENED), "client")["signature_scheme"]
+        self.assertFails(scenario, "record 2: the client signature is not valid")
+
+    def test_a_document_signature_of_a_scheme_made_for_a_registration(self) -> None:
+        scenario = self.scenario(schemes_of("client"), schemes=SCHEMES)
+        record = scenario.event("note", "client", OPENED)
+        message = scheme_message(osa.REGISTRATION_MARKER, record["document_hash"])
+        record["signatures"][0].update(signature=osa.sign(scenario.ledger.keys["client"], message), signature_scheme="test")
+        self.assertFails(scenario, "record 2: the client signature is not valid")
+
+    def test_terms_signed_in_a_scheme_of_their_own_list(self) -> None:
+        scenario = self.scenario(schemes_of("client"), schemes=SCHEMES)
+        self.in_scheme(scenario, scenario.terms, "client")
+        self.assertPasses(scenario)
+
+    def test_a_decision_of_the_arbiter_in_a_scheme_of_the_arbiter(self) -> None:
+        scenario = self.scenario(schemes_of("arbiter"), schemes=SCHEMES)
+        charge = scenario.job()
+        contest = scenario.event("contest", "client", "2027-01-13T09:20:14Z", charge_hash=charge["document_hash"], body_hash=BODY)
+        decide = scenario.event("decide", "arbiter", "2027-01-15T11:30:47Z", event_hash=contest["document_hash"], amount="9000000", body_hash=BODY)
+        self.in_scheme(scenario, decide, "arbiter")
+        self.assertPasses(scenario)
+
+    def test_a_registration_signature_in_a_scheme_of_the_registry(self) -> None:
+        scenario = self.scenario(schemes_of("registry"), schemes=SCHEMES)
+        self.registration_in_scheme(scenario, scenario.terms)
+        self.registration_in_scheme(scenario, scenario.event("note", "client", OPENED))
+        self.assertPasses(scenario)
+
+    def test_a_registration_signature_in_a_scheme_that_is_not_in_the_list(self) -> None:
+        scenario = self.scenario(schemes_of("client"), schemes=SCHEMES)
+        self.registration_in_scheme(scenario, scenario.event("note", "client", OPENED))
+        self.assertFails(scenario, "record 2: the scheme test is not in signature_schemes of the registry")
+
+    def test_a_registration_with_the_member_and_the_bytes_of_the_osa_scheme(self) -> None:
+        scenario = self.scenario(schemes_of("registry"), schemes=SCHEMES)
+        scenario.event("note", "client", OPENED)["registration"]["signature_scheme"] = "test"
+        self.assertFails(scenario, "record 2: the registration signature is not valid")
+
+    def test_a_record_of_the_registry_in_a_scheme_of_the_registry(self) -> None:
+        scenario = self.scenario(schemes_of("registry"), schemes=SCHEMES)
+        charge = scenario.job()
+        record = scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=charge["document_hash"])
+        self.in_scheme(scenario, record, "registry")
+        self.registration_in_scheme(scenario, record)
+        self.assertPasses(scenario)
+
+    def test_the_scheme_is_not_in_a_hash(self) -> None:
+        scenario = self.scenario(schemes_of("client", "registry"), schemes=SCHEMES)
+        record = scenario.event("note", "client", OPENED)
+        hashes = (record["document_hash"], record["registration"]["hash"])
+        self.in_scheme(scenario, record, "client")
+        self.registration_in_scheme(scenario, record)
+        scenario.event("note", "provider", OPENED)
+        self.assertEqual((osa.document_hash(record["document"]), record["registration"]["hash"]), hashes)
+        self.assertPasses(scenario)
 
 
 class Terms(Case):
@@ -1240,6 +1518,46 @@ class Schema(unittest.TestCase):
             record = copy.deepcopy(second)
             change(record["registration"])
             self.assertRefused(record, "record")
+
+    def test_the_names_of_signature_schemes(self) -> None:
+        def listed(*names: str) -> dict:
+            document = self.terms()
+            document["parties"]["client"]["signature_schemes"] = list(names)
+            return document
+
+        for name in ("nep413", "a", "0", "example.com-v2_x", "x" * 64):
+            verify.validate(listed(name), "terms")
+        verify.validate(listed("a", "b"), "terms")
+        for name in ("", "A", "Nep413", "-a", ".a", "_a", "a b", "a\n", "x" * 65, "osa", "osa-2", "osa.example"):
+            self.assertRefused(listed(name), "terms")
+        self.assertRefused(listed(), "terms")
+        self.assertRefused(listed("a", "a"), "terms")
+
+    def test_each_object_with_a_key_takes_a_list_of_schemes(self) -> None:
+        document = self.terms()
+        with_dispute(document, build.Ledger(AGREEMENT))
+        for holder in (document["parties"]["client"], document["parties"]["provider"], document["dispute"]["arbiter"], document["registry"]):
+            holder["signature_schemes"] = ["nep413"]
+        verify.validate(document, "terms")
+        document["registry"]["signature_scheme"] = "nep413"
+        self.assertRefused(document, "terms")
+
+    def test_the_scheme_of_a_signature_in_a_record(self) -> None:
+        _, output = build.single_job()
+        record = copy.deepcopy(output["records"][1])
+        record["signatures"][0]["signature_scheme"] = "nep413"
+        record["registration"]["signature_scheme"] = "nep413"
+        verify.validate(record, "record")
+        for change in (
+            lambda r: r["signatures"][0].update(signature_scheme="osa"),
+            lambda r: r["signatures"][0].update(signature_scheme=""),
+            lambda r: r["registration"].update(signature_scheme="NEP413"),
+            lambda r: r["signatures"][0].update(signature_schemes=["nep413"]),
+            lambda r: r.update(signature_scheme="nep413"),
+        ):
+            changed = copy.deepcopy(record)
+            change(changed)
+            self.assertRefused(changed, "record")
 
     def test_manifest_file_names(self) -> None:
         def manifest(name: str) -> dict:

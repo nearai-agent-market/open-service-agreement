@@ -155,7 +155,13 @@ A signature is an Ed25519 signature ([RFC 8032](#13-references)).
 - A signature is written as `ed25519:` and the 64 bytes of the signature in base58, which is 64 to 88 characters.
 - Base58 uses the alphabet `123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`.
 
-**The signed message.** The signed message is the ASCII bytes of a marker and then the 32 bytes of a hash. No byte is between the marker and the hash, and no byte is after the hash.
+**The public key.** A public key MUST decode to a point of the curve by the rules of [RFC 8032](#13-references), section 5.1.3. The point MUST NOT have small order. A point has small order when 8 times the point is the neutral element of the curve.
+
+To check a key, decode its 32 bytes to a point. When the decoding fails, the key breaks the rule. Then double the point three times. The result is 8 times the point. When the result is the neutral element, which is the point with `x` = 0 and `y` = 1, the key breaks the rule. For example, the byte `01` and then 31 bytes `00` are the neutral element itself, so a key with these bytes breaks the rule.
+
+The rule applies to the four keys in Terms: `parties.client.public_key`, `parties.provider.public_key`, `dispute.arbiter.public_key` and `registry.public_key`. The registry MUST refuse Terms that have a key that breaks the rule. A reader that checks the records refuses such Terms also. [Section 11](#11-security-and-privacy) gives the cause.
+
+**The signed message.** The scheme of this specification is the **OSA scheme**. In the OSA scheme, the signed message is the ASCII bytes of a marker and then the 32 bytes of a hash. No byte is between the marker and the hash, and no byte is after the hash.
 
 | Signature | Marker | Hash | Length of the signed message |
 |---|---|---|---|
@@ -191,9 +197,30 @@ The first 17 bytes are the text `osa:registration:`.
 | Charge | `provider` |
 | Event | the role in `issued_by` |
 
-A record has these signatures, one for each role, and no other signature.
+A record has these signatures, one for each role, and no other signature. An entry of `signatures` has these members:
+
+| Member | Type | Required | Meaning |
+|---|---|---|---|
+| `role` | string | yes | `client`, `provider`, `arbiter` or `registry`. |
+| `signature` | string | yes | The signature of that role. |
+| `signature_scheme` | string | no | The name of the signature scheme. Absent for the OSA scheme. See "Signature schemes" below. |
 
 The key of a role comes from the Terms. For Terms it is the key in the document itself. For a Charge or an Event it is the key in the Terms version that `terms_hash` names: `parties.client.public_key`, `parties.provider.public_key`, `dispute.arbiter.public_key` or, for a record of the registry (7.5), `registry.public_key`.
+
+**Signature schemes.** A signature scheme says how to compute the signed message. This specification describes only the OSA scheme. A layer ([section 10](#10-layers-and-extensions)) can describe a different scheme.
+
+1. **What a scheme changes.** A scheme changes only the signed message. The key is the same `public_key`, and the `signature` is written as this section says.
+2. **The name.** A scheme of a layer has a name of 1 to 64 characters. The characters are the lower-case letters `a` to `z`, the digits, `.`, `-` and `_`. The first character is a letter or a digit. The OSA scheme has no name in a record. A name that starts with `osa` is reserved for this specification. This version gives no such name, so the schema refuses it.
+3. **The scheme of one signature.** The member `signature_scheme` gives the name of the scheme of one signature. It is adjacent to the `signature`: in an entry of `signatures` and in the `registration` (3.3). When the member is absent, the signature is in the OSA scheme.
+4. **The schemes of one key.** In Terms, each object that has a `public_key` can have the list `signature_schemes`. The four objects are `parties.client`, `parties.provider`, `dispute.arbiter` and `registry`. The list gives the other schemes that are permitted for that key. It has one entry at least, and it has no name two times. The OSA scheme is permitted for each key, with or without a list, and it is not in the list. When the list is absent, only the OSA scheme is permitted.
+5. **The list of one signature.** The list that applies to a signature is the list of the key that checks it. It comes from the same object as that key: for Terms, from the document itself, and for a Charge or an Event, from the Terms version that `terms_hash` names.
+6. **The registry.** The registry MUST refuse a document that has a signature whose `signature_scheme` is not in the list of that key. The registry MUST refuse Terms when a `signature_schemes` list has a scheme that the registry cannot check. For each registration signature and for each record of the registry (7.5), the registry uses the OSA scheme or a scheme of `registry.signature_schemes`.
+7. **A reader.** A reader that checks the records refuses a signature whose scheme is not in the list of that key. When the scheme is in the list and the reader does not know the scheme, the result is "cannot check". It is not "not valid".
+8. **Before a party signs.** A party SHOULD NOT sign Terms when it cannot check a scheme in `registry.signature_schemes`, because the registry signs each record of the agreement.
+9. **Not in a hash.** `signature_scheme` is not in a document and not in the registration hash (3.3), and no one signs it. [Section 11](#11-security-and-privacy) says why this is safe.
+10. **No change in an agreement.** `parties` and `registry` are the same in each version (5.9). Thus the lists of the client, the provider and the registry do not change in an agreement. The list of the arbiter can change with a new Terms version, as the arbiter can.
+
+The layer that describes a scheme MUST say how to compute the signed message for a document signature and for a registration signature. The signed message MUST depend on the hash and on the purpose: a different hash or a different purpose MUST give a different signed message. The signed message MUST NOT be equal to a signed message of the OSA scheme. A reader MUST be able to compute the signed message from the record only.
 
 ### 3.3 Registration
 
@@ -205,14 +232,15 @@ To register a document, the registry:
 2. sets `registered_at` to the current time of its own clock;
 3. sets `previous_hash` to the registration hash of the last record of the agreement. The first record of an agreement has no record before it, and its registration has no `previous_hash`;
 4. computes the registration hash and writes it in `hash`;
-5. signs the registration. The signed message is the ASCII bytes of `osa:registration:` and then the 32 bytes of the registration hash (3.2). The key is `registry.public_key` in the Terms.
+5. signs the registration, in the OSA scheme or in a scheme of `registry.signature_schemes` (3.2). In the OSA scheme, the signed message is the ASCII bytes of `osa:registration:` and then the 32 bytes of the registration hash. The key is `registry.public_key` in the Terms.
 
 | Member | Type | Required | Meaning |
 |---|---|---|---|
 | `hash` | hash | yes | The registration hash. |
 | `previous_hash` | hash | each record but the first | The registration hash of the record before this one in the same agreement. |
 | `registered_at` | moment | yes | The time on the clock of the registry when it registered the document. |
-| `signature` | string | yes | The signature of the registry. The signed message is `osa:registration:` and then the registration hash. It is written as in 3.2. |
+| `signature` | string | yes | The signature of the registry. In the OSA scheme, the signed message is `osa:registration:` and then the registration hash. It is written as in 3.2. |
+| `signature_scheme` | string | no | The name of the signature scheme (3.2). Absent for the OSA scheme. |
 
 **The registration hash.** The registration hash is SHA-256 over the canonical form (3.1) of an object with these members and no other member. It is written in lower-case hex.
 
@@ -221,6 +249,8 @@ To register a document, the registry:
 | `document_hash` | The `document_hash` of the record (3.1). |
 | `previous_hash` | The `previous_hash` of the registration. This member is absent when the registration has none. |
 | `registered_at` | The `registered_at` of the registration. |
+
+The members `hash`, `signature` and `signature_scheme` of the registration are not in this object.
 
 Example, with the first two records of [`examples/single-job`](../examples/single-job). The first record is Terms version 1. No record is before it, so the registry hashes this text:
 
@@ -333,6 +363,7 @@ A Terms version MUST be registered at or before its `effective_at`.
 | `parties.provider` | object | yes | The party that does the work. |
 | `….id` | string | yes | A name for the party. This draft does not fix its format. |
 | `….public_key` | public_key | yes | The key that checks the signatures of the party. |
+| `….signature_schemes` | list | no | The names of the other signature schemes that are permitted for the key (3.2). Absent means that only the OSA scheme is permitted. |
 
 ### 5.3 `asset`
 
@@ -416,7 +447,7 @@ A charge MUST pass the limits of its service and the limits of the agreement (8.
 
 | Member | Type | Required | Meaning |
 |---|---|---|---|
-| `arbiter` | object | yes | Who decides a contested charge: `id` and `public_key`, as for a party. It can be the registry. |
+| `arbiter` | object | yes | Who decides a contested charge: `id`, `public_key` and the optional `signature_schemes`, as for a party. It can be the registry. |
 | `rules_hash` | hash | no | SHA-256 over the bytes of the document with the dispute rules. |
 | `response_period` | period | yes | The time for the other party to answer a contest. |
 | `decision_period` | period | yes | The time for the arbiter to decide, counted from the end of the response period. |
@@ -430,6 +461,7 @@ When the Terms have no `dispute` block, a contest by the client is final: the ch
 |---|---|---|---|
 | `registry.id` | string | yes | A name for the registry. This draft does not fix its format. |
 | `registry.public_key` | public_key | yes | The key that checks the registration signatures and the records of the registry (7.5). |
+| `registry.signature_schemes` | list | no | The names of the other signature schemes that are permitted for the key (3.2). Absent means that only the OSA scheme is permitted. |
 
 ### 5.9 Versions
 
@@ -768,14 +800,15 @@ The registry is the party that makes the set of documents one ordered record.
 The registry MUST:
 
 1. check each document against the JSON profile (2.2) and the members of its type;
-2. check the hash and the signatures (3.1, 3.2);
-3. check every hash that the document points to: the target is registered and belongs to the same agreement;
-4. run the checks of the type: 5.1 and 5.9 for Terms, 6.4 for a Charge, 7.2 to 7.4 for an Event;
-5. refuse a document that fails a check, and register nothing of it;
-6. register an accepted document: record `registered_at`, name the registration of the last record of the agreement in `previous_hash`, compute the registration hash and sign it (3.3);
-7. register its own record when a deadline passes with no answer, before any other document of the agreement (7.5);
-8. keep the records in the order of the chain (3.3);
-9. give each party of the agreement every record of the agreement.
+2. check the hash and the signatures (3.1, 3.2), and refuse a signature whose `signature_scheme` is not permitted for its key;
+3. check the four public keys of Terms by the key rule, and refuse Terms that permit a signature scheme that the registry cannot check (3.2);
+4. check every hash that the document points to: the target is registered and belongs to the same agreement;
+5. run the checks of the type: 5.1 and 5.9 for Terms, 6.4 for a Charge, 7.2 to 7.4 for an Event;
+6. refuse a document that fails a check, and register nothing of it;
+7. register an accepted document: record `registered_at`, name the registration of the last record of the agreement in `previous_hash`, compute the registration hash and sign it (3.3);
+8. register its own record when a deadline passes with no answer, before any other document of the agreement (7.5);
+9. keep the records in the order of the chain (3.3);
+10. give each party of the agreement every record of the agreement.
 
 The registry is responsible for its speed and for its honesty. The client and the provider select the registry when they sign the Terms ([section 11](#11-security-and-privacy)).
 
@@ -790,13 +823,16 @@ A layer is a product or a protocol that uses OSA and adds what OSA leaves out: a
 - A layer puts its data into `extensions` of a document. `extensions` is inside the document, so it is hashed and signed with it.
 - A layer SHOULD put its members under one name of its own, for example `"extensions": {"example.com": {…}}`.
 - The checks of this specification never depend on `extensions`. A document that is valid stays valid when its `extensions` are ignored.
+- A layer MAY describe a signature scheme (3.2). The layer gives the name of the scheme and says how to compute the signed message.
 - A layer MAY make the rules stricter. It MAY, for example, allow only one service in an agreement or ask for explicit acceptance of a late charge. A layer MUST NOT make a document valid that this specification refuses.
 
 A fee of a registry or a marketplace is not a member of the Terms. A registry can change its fee, and a fee in every agreement would be hard to change. See [open issue 9](#12-open-issues).
 
 ## 11. Security and privacy
 
-- **A signature has a marker.** A signature over 32 bare bytes can also be a valid signature for a different system that signs a 32-byte hash. The signed message thus starts with `osa:document:` or `osa:registration:` (3.2), and a signature for a document is not a valid signature for a registration. A signer computes the hash from the document, so that no one can give it a hash of unknown content to sign. The marker does not protect a key that signs any bytes that a different system gives to it.
+- **A signature has a marker.** A signature over 32 bare bytes can also be a valid signature for a different system that signs a 32-byte hash. In the OSA scheme, the signed message thus starts with `osa:document:` or `osa:registration:` (3.2), and a signature for a document is not a valid signature for a registration. A signer computes the hash from the document, so that no one can give it a hash of unknown content to sign. The marker does not protect a key that signs any bytes that a different system gives to it.
+- **Weak public keys.** For a public key of small order, a person with no private key can make a signature that is valid. Libraries also differ for such a key: one library accepts the signature, and a different library refuses it. The key rule (3.2) refuses such a key in the Terms.
+- **The scheme of a signature is not signed.** `signature_scheme` is not in a hash, and no one signs it. This is safe for two causes. A person who changes the member makes no new signature: the signature stays valid only for the bytes that the key signed. The registry and a reader accept a scheme only when it is in the list of the key. That list is in the Terms, under the signatures of the client and the provider, and no one can change it after they sign. Each scheme in a list is one more way to sign with the key, so the risk of a scheme is the risk of the party that lists it.
 - **No key rotation.** The keys of the parties are fixed for all versions of an agreement. A party that loses its key cannot sign under the agreement. A stolen key signs valid documents.
 - **The registry sets the time and the order.** Deadlines count from `registered_at`, not from the clock of a party, and the order of the records is the order of the chain that the registry builds (3.3). A registry can delay a document, hold it or refuse it, and it can register its own record late. This is not a defect of the format. The registry is responsible for its speed and for its honesty, and the client and the provider select the registry when they sign the Terms. No rule extends a deadline when the registry is slow or not available.
 - **What the registry cannot do.** It cannot make a document of a party, because it does not have the party's key. Its own signature ties it to each registration hash, and thus to the time that it recorded and to all the records before it. When the registry changes a record, or puts a record in or takes a record out before the end of the chain, the new chain and a copy of the old chain have two registrations with different registration hashes and the same `previous_hash`, or two first registrations. That is proof against the registry (3.3). Each party SHOULD keep its copies of all records.
@@ -810,7 +846,7 @@ A fee of a registry or a marketplace is not a member of the Terms. A registry ca
 
 The text above is the current draft. These points are not final, and several of them can change the bytes that are hashed and signed. A closed issue keeps its number, because other text names the issues by number.
 
-1. **Encoding of hashes, keys and signatures.** The draft uses hex for hashes and `ed25519:` with base58 for keys and signatures, and signs a marker and the hash. The alternative is JWS with a detached payload over the canonical form, which also allows other key types.
+1. **Encoding of hashes, keys and signatures.** The draft uses hex for hashes and `ed25519:` with base58 for keys and signatures, and signs a marker and the hash. The alternative is JWS with a detached payload over the canonical form, which also allows other key types. A signature scheme (3.2) changes only the signed message, and a different key type stays open.
 2. **Purpose prefix for signatures.** Closed on 15 December 2026. The signed message starts with a marker: `osa:document:` for a document and `osa:registration:` for a registration (3.2).
 3. **Order of the records in the registration.** Closed on 15 December 2026. The registration names the registration before it in the member `previous_hash`, and the registrations of an agreement make one chain (3.3).
 4. **When an `open` event is necessary.** Closed on 15 December 2026. Each Charge names an `open` event, and the `open` event of a scheduled unit names the unit in `scheduled_at` (6.3, 7.4).
