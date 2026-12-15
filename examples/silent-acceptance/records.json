@@ -84,10 +84,10 @@
         }
       ],
       "registration": {
-        "hash": "dd177b25c41428e42f1d5b18cd945b7765e28fc2b7e61aebd754fa43c731de7d",
+        "hash": "fb00d65036dd94dc583b7e06ce6750754711d058198843360da8f2682f791212",
         "registered_at": "2027-01-11T07:50:03Z",
         "proof": {
-          "signature": "3DzycyB25q9nPNXzLQBP2xMdHwd69CChLBajRmiknVpfdcBuyA2Dkzc5koegosntzNULuWcJ9q5NBBATA1pwKyEm"
+          "signature": "49atxBfHtK6GMwG4L35oXYpEq9UayvARbGBhafze9gcQP9JgMFK2eCF8WQmEmpARHsygUevBkiZrmJ71uhe37mH5"
         }
       }
     },
@@ -115,11 +115,11 @@
         }
       ],
       "registration": {
-        "hash": "68756aaafd8e97c7370438bf2610453022145475e42707bd1aea460b7592b706",
-        "previous_hash": "dd177b25c41428e42f1d5b18cd945b7765e28fc2b7e61aebd754fa43c731de7d",
+        "hash": "460ce4e7d001747375c0e5c411dd8a9c86eb864f1d132192f50765d18dae3e7a",
+        "previous_hash": "fb00d65036dd94dc583b7e06ce6750754711d058198843360da8f2682f791212",
         "registered_at": "2027-01-11T08:06:01Z",
         "proof": {
-          "signature": "dFYRRuxjgqgvx4TKvjq7Tg5GfrhTP2SiAGSz1nzLBcD7FNTbNwJKXwC7x8c4LgkY3u1PP4uMfJr28JoF3AFFM9t"
+          "signature": "3ebPMz6GdNuQXhTxCTkAJ5ktG483LSmZhPgnWgATwvYEF5jMpWn3VXaxQFuoEaDk9qEjoRwVrsaUxwGviq29ghb1"
         }
       }
     },
@@ -149,11 +149,11 @@
         }
       ],
       "registration": {
-        "hash": "679d110f10fafaed38e68b389f3dfc60efa7eaf1e6b75670bb45dd1b83675841",
-        "previous_hash": "68756aaafd8e97c7370438bf2610453022145475e42707bd1aea460b7592b706",
+        "hash": "0018b425f7608e2a59c469f230a76afb3befe40a0d9c1ad103539f8c9fcdf4d1",
+        "previous_hash": "460ce4e7d001747375c0e5c411dd8a9c86eb864f1d132192f50765d18dae3e7a",
         "registered_at": "2027-01-12T13:40:05Z",
         "proof": {
-          "signature": "2wtNAjryg4JDtioSHkUDLFrUtHMQBzPYw3jN76XMyecPJhr7Pgo8r6VomJFcyNLSx4Xw1JvNTKLyLUGJnTMeHzWT"
+          "signature": "2VBpYupUPs7Kwo7LKCFnMvBWWDvVUBhb2mk4df9FTQBRwtPmQeTMco1S6pt9AiVd4nfpDmsdcNHRTZ5585aZT5Z9"
         }
       }
     },
@@ -181,11 +181,11 @@
         }
       ],
       "registration": {
-        "hash": "b7d652138183ce0729e391b93f1339172439e37bf1c2dbfbd56de3c72ac5b06e",
-        "previous_hash": "679d110f10fafaed38e68b389f3dfc60efa7eaf1e6b75670bb45dd1b83675841",
+        "hash": "25559333524cd58d7b082827531f36333095e2e782c53ff2b8a02081da5ba5a2",
+        "previous_hash": "0018b425f7608e2a59c469f230a76afb3befe40a0d9c1ad103539f8c9fcdf4d1",
         "registered_at": "2027-01-15T13:40:05Z",
         "proof": {
-          "signature": "4xnsEko7ay3HU84L7qAsVmpBBrZB3ZEwHx1ni9d1JaW9TDeQ9PDFH2mvM1Aax37pBRr9iRRpJ8UKrfQLdDoXDP2s"
+          "signature": "4x3R5TX3J5joVe8MNwfgRP5ZTMaBYfVzyjAQ6WosJ7KfcgDqrw5CTNy3wCZXUGBzntA7dTUa9nQm7iGgqQktsqWU"
         }
       }
     }

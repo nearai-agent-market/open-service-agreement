@@ -369,20 +369,20 @@ class Records(Case):
     """Hash, proofs, registration and the chain of registrations (section 3)."""
 
     def test_the_registration_hash_is_the_hash_of_four_members(self) -> None:
-        def proofs_hash(record: dict) -> str:
+        def signatures_hash(record: dict) -> str:
             entries = ['{"proof":{"signature":"%s"},"role":"%s"}' % (item["proof"]["signature"], item["role"]) for item in record["signatures"]]
             return hashlib.sha256(("[" + ",".join(entries) + "]").encode("utf-8")).hexdigest()
 
         scenario = self.scenario()
         note = scenario.event("note", "client", OPENED)
         self.assertEqual([item["role"] for item in scenario.terms["signatures"]], ["client", "provider"])
-        first = '{"document_hash":"%s","proofs_hash":"%s","registered_at":"%s"}' % (scenario.terms["document_hash"], proofs_hash(scenario.terms), SIGNED)
+        first = '{"document_hash":"%s","registered_at":"%s","signatures_hash":"%s"}' % (scenario.terms["document_hash"], SIGNED, signatures_hash(scenario.terms))
         first_hash = hashlib.sha256(first.encode("utf-8")).hexdigest()
-        second = '{"document_hash":"%s","previous_hash":"%s","proofs_hash":"%s","registered_at":"%s"}' % (
+        second = '{"document_hash":"%s","previous_hash":"%s","registered_at":"%s","signatures_hash":"%s"}' % (
             note["document_hash"],
             first_hash,
-            proofs_hash(note),
             OPENED,
+            signatures_hash(note),
         )
         self.assertEqual(scenario.terms["registration"]["hash"], first_hash)
         self.assertNotIn("previous_hash", scenario.terms["registration"])
@@ -460,8 +460,7 @@ class Records(Case):
         record = scenario.event("note", "client", OPENED)
         registration = record["registration"]
         registration["registered_at"] = "2027-01-11T08:06:02Z"
-        proofs_hash = osa.proofs_hash(record["signatures"])
-        registration["hash"] = osa.registration_hash(record["document_hash"], proofs_hash, registration["registered_at"], registration["previous_hash"])
+        registration["hash"] = osa.registration_hash(record["document_hash"], record["signatures"], registration["registered_at"], registration["previous_hash"])
         self.assertFails(scenario, "the registration proof is not valid")
 
     def test_a_changed_proof_of_a_registered_record(self) -> None:
@@ -478,7 +477,7 @@ class Records(Case):
         scenario.terms["signatures"].reverse()
         self.assertFails(scenario, "record 1: the hash of the registration does not match the registration")
 
-    def test_a_registration_hash_with_no_hash_of_the_proofs(self) -> None:
+    def test_a_registration_hash_with_no_hash_of_the_signatures(self) -> None:
         scenario = self.scenario()
         record = scenario.event("note", "client", OPENED)
         registration = record["registration"]
@@ -495,7 +494,7 @@ class Records(Case):
     def test_a_registration_with_no_previous_hash_in_the_signature(self) -> None:
         scenario = self.scenario()
         record = scenario.event("note", "client", OPENED)
-        signed = osa.registration_hash(record["document_hash"], osa.proofs_hash(record["signatures"]), OPENED)
+        signed = osa.registration_hash(record["document_hash"], record["signatures"], OPENED)
         record["registration"]["proof"]["signature"] = osa.sign_registration(scenario.ledger.keys["registry"], signed)
         self.assertFails(scenario, "the registration proof is not valid")
 
@@ -1584,7 +1583,7 @@ class Schema(unittest.TestCase):
             lambda r: r.update(hash="AB" * 32),
             lambda r: r.update(previous_hash="ab" * 31),
             lambda r: r.update(sequence=2),
-            lambda r: r.update(proofs_hash="ab" * 32),
+            lambda r: r.update(signatures_hash="ab" * 32),
             lambda r: r.update(signature=r["proof"]["signature"]),
             lambda r: r.update(method="ed25519"),
         ):
@@ -1656,7 +1655,7 @@ class Schema(unittest.TestCase):
             lambda r: r["signatures"][0].update(method="ed25519"),
             lambda r: r["registration"].update(proof={"x": None}),
             lambda r: r.update(method="ed25519"),
-            lambda r: r.update(proofs_hash="ab" * 32),
+            lambda r: r.update(signatures_hash="ab" * 32),
         ):
             changed = copy.deepcopy(record)
             change(changed)

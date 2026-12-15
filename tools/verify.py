@@ -313,8 +313,7 @@ class Agreement:
                 known = previous in self.registrations
                 require(not known, "previous_hash names a record that a different record follows already")
                 raise Failure("previous_hash does not name the registration of the record before")
-        proofs_hash = osa.proofs_hash(record["signatures"])
-        registration_hash = osa.registration_hash(doc_hash, proofs_hash, registration["registered_at"], previous)
+        registration_hash = osa.registration_hash(doc_hash, record["signatures"], registration["registered_at"], previous)
         require(registration["hash"] == registration_hash, "the hash of the registration does not match the registration")
         moment = osa.parse_moment(registration["registered_at"])
         require(self.last_registered is None or moment >= self.last_registered, "registered_at is earlier than in the record before")

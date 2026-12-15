@@ -51,7 +51,7 @@ class Ledger:
 
     def registration(self, doc_hash: str, signatures: list, registered_at: str, previous_hash: str | None) -> dict:
         """Register a document that has these proofs. `previous_hash` is None for the first record of the agreement."""
-        registration_hash = osa.registration_hash(doc_hash, osa.proofs_hash(signatures), registered_at, previous_hash)
+        registration_hash = osa.registration_hash(doc_hash, signatures, registered_at, previous_hash)
         registration = {"hash": registration_hash}
         if previous_hash is not None:
             registration["previous_hash"] = previous_hash

@@ -79,14 +79,14 @@ def document_hash(document) -> str:
     return sha256_hex(canonical(document))
 
 
-def proofs_hash(signatures: list) -> str:
-    """The hash of the proofs of a record: the hash of its list `signatures` (section 3.3)."""
+def signatures_hash(signatures: list) -> str:
+    """The hash of the list `signatures` of a record (section 3.3)."""
     return sha256_hex(canonical(signatures))
 
 
-def registration_hash(doc_hash: str, proofs: str, registered_at: str, previous_hash: str | None = None) -> str:
-    """The hash of a registration. `proofs` is the hash of the proofs. The first registration of an agreement has no `previous_hash`."""
-    members = {"document_hash": doc_hash, "proofs_hash": proofs, "registered_at": registered_at}
+def registration_hash(doc_hash: str, signatures: list, registered_at: str, previous_hash: str | None = None) -> str:
+    """The hash of the registration of a document that has this list `signatures`. The first registration of an agreement has no `previous_hash`."""
+    members = {"document_hash": doc_hash, "registered_at": registered_at, "signatures_hash": signatures_hash(signatures)}
     if previous_hash is not None:
         members["previous_hash"] = previous_hash
     return document_hash(members)

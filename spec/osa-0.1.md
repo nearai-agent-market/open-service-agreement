@@ -128,10 +128,10 @@ A document with its hash, its signatures and its registration is a **record**.
     { "role": "provider", "proof": { "signature": "4SQPTC1D…" } }
   ],
   "registration": {
-    "hash": "63c47d07d824b11460c18a3d719a4e87d1de114d685b3e623fc7b51595990633",
-    "previous_hash": "5c4cb48142987371c427082324168cbb2da0fa00ee95a895d7644e845a32c2be",
+    "hash": "70fec50a3faaeb14215c72851586e3ca99715652c6419119d78153a1bae0b86d",
+    "previous_hash": "37789485980dd373c5d99bd2058966cbf591ab3152338683f8013c32cab36faf",
     "registered_at": "2027-01-12T13:40:05Z",
-    "proof": { "signature": "wZjggxLH…" }
+    "proof": { "signature": "VhSsdq2H…" }
   }
 }
 ```
@@ -262,10 +262,10 @@ Example, with the Charge of [`examples/single-job`](../examples/single-job). Its
 6f73613a646f63756d656e743a13a00420e83545aa23d374b1111f340e18b0bb0520abb26572ff5f45fb29e780
 ```
 
-The first 13 bytes are the text `osa:document:`, and the other 32 bytes are the document hash. The registration hash of the same record is `63c47d07d824b11460c18a3d719a4e87d1de114d685b3e623fc7b51595990633`. The registry signs these 49 bytes:
+The first 13 bytes are the text `osa:document:`, and the other 32 bytes are the document hash. The registration hash of the same record is `70fec50a3faaeb14215c72851586e3ca99715652c6419119d78153a1bae0b86d`. The registry signs these 49 bytes:
 
 ```text
-6f73613a726567697374726174696f6e3a63c47d07d824b11460c18a3d719a4e87d1de114d685b3e623fc7b51595990633
+6f73613a726567697374726174696f6e3a70fec50a3faaeb14215c72851586e3ca99715652c6419119d78153a1bae0b86d
 ```
 
 The first 17 bytes are the text `osa:registration:`.
@@ -307,12 +307,12 @@ To register a document, the registry:
 |---|---|
 | `document_hash` | The `document_hash` of the record (3.1). |
 | `previous_hash` | The `previous_hash` of the registration. This member is absent when the registration has none. |
-| `proofs_hash` | The hash of the proofs: SHA-256 over the canonical form (3.1) of the list `signatures` of the record, in lower-case hex. The list is hashed with its entries in the order that they have in the record. |
 | `registered_at` | The `registered_at` of the registration. |
+| `signatures_hash` | The hash of the list `signatures` of the record: SHA-256 over the canonical form (3.1) of the list, in lower-case hex. The list is hashed with its entries in the order that they have in the record. |
 
-The members `hash` and `proof` of the registration are not in this object. The value of `proofs_hash` is not written in a record: a reader computes it from the list `signatures`.
+The members `hash` and `proof` of the registration are not in this object. The value of `signatures_hash` is not written in a record: a reader computes it from the list `signatures`.
 
-**The proofs are in the registration hash.** The registry thus signs the exact proofs that it checked. A change to a proof of a registered record, a new entry, a removed entry or a different order of the entries gives a different `proofs_hash`, and the registration hash is then different. This is necessary for a method whose proof has more than a signature, for example the name of data that is not in the record (3.2.1): no one can put a different proof in the place of the proof that the registry checked.
+**The signatures are in the registration hash.** The registry thus signs the exact proofs that it checked. A change to a proof of a registered record, a new entry, a removed entry or a different order of the entries gives a different `signatures_hash`, and the registration hash is then different. This is necessary for a method whose proof has more than a signature, for example the name of data that is not in the record (3.2.1): no one can put a different proof in the place of the proof that the registry checked.
 
 Example, with the first two records of [`examples/single-job`](../examples/single-job). The first record is Terms version 1. Its list `signatures` has the proof of the client and then the proof of the provider. The canonical form of the list is this text:
 
@@ -323,16 +323,16 @@ Example, with the first two records of [`examples/single-job`](../examples/singl
 Its SHA-256 is `bef0dd276443ec2c6987e9241c9d68508a54d71c2df4a00c8ddb2f0d307c28e7`. No record is before the first record, so the registry hashes this text:
 
 ```text
-{"document_hash":"b1732763c54bc7430e40359d26809054647782098926d5ab159663c7c3decf08","proofs_hash":"bef0dd276443ec2c6987e9241c9d68508a54d71c2df4a00c8ddb2f0d307c28e7","registered_at":"2027-01-11T07:50:03Z"}
+{"document_hash":"b1732763c54bc7430e40359d26809054647782098926d5ab159663c7c3decf08","registered_at":"2027-01-11T07:50:03Z","signatures_hash":"bef0dd276443ec2c6987e9241c9d68508a54d71c2df4a00c8ddb2f0d307c28e7"}
 ```
 
-The result is `7519c0860bcdd3019ace961cbaf5109f718e4adf247131f120cfc7dacbee6ccd`. It is the `hash` of the first registration. The second record is the `open` event. Its `previous_hash` is the `hash` of the first registration, and the hash of its proofs is `148e7276d89a732c51052c3b19e4197ccd9cc58ec53d38951bcad59c75c0d73a`. The registry hashes this text:
+The result is `f077510ff5619b8954a7e7dc859870a1bf5fb1c06bbfc145d538eaae42c0d96b`. It is the `hash` of the first registration. The second record is the `open` event. Its `previous_hash` is the `hash` of the first registration, and the hash of its list `signatures` is `148e7276d89a732c51052c3b19e4197ccd9cc58ec53d38951bcad59c75c0d73a`. The registry hashes this text:
 
 ```text
-{"document_hash":"3748e5cf90075a8bd38647df490c968b676e06673621ebdaad0917646c0045aa","previous_hash":"7519c0860bcdd3019ace961cbaf5109f718e4adf247131f120cfc7dacbee6ccd","proofs_hash":"148e7276d89a732c51052c3b19e4197ccd9cc58ec53d38951bcad59c75c0d73a","registered_at":"2027-01-11T08:06:01Z"}
+{"document_hash":"3748e5cf90075a8bd38647df490c968b676e06673621ebdaad0917646c0045aa","previous_hash":"f077510ff5619b8954a7e7dc859870a1bf5fb1c06bbfc145d538eaae42c0d96b","registered_at":"2027-01-11T08:06:01Z","signatures_hash":"148e7276d89a732c51052c3b19e4197ccd9cc58ec53d38951bcad59c75c0d73a"}
 ```
 
-The result is `5c4cb48142987371c427082324168cbb2da0fa00ee95a895d7644e845a32c2be`. The third record names this value in its `previous_hash`.
+The result is `37789485980dd373c5d99bd2058966cbf591ab3152338683f8013c32cab36faf`. The third record names this value in its `previous_hash`.
 
 **The chain.** The registrations of an agreement make one chain:
 
@@ -876,7 +876,7 @@ The registry MUST:
 4. check every hash that the document points to: the target is registered and belongs to the same agreement;
 5. run the checks of the type: 5.1 and 5.9 for Terms, 6.4 for a Charge, 7.2 to 7.4 for an Event;
 6. refuse a document that fails a check, and register nothing of it;
-7. register an accepted document: record `registered_at`, name the registration of the last record of the agreement in `previous_hash`, compute the registration hash, which covers the proofs of the record, and make its proof for that hash (3.3);
+7. register an accepted document: record `registered_at`, name the registration of the last record of the agreement in `previous_hash`, compute the registration hash, which covers the list `signatures` of the record, and make its proof for that hash (3.3);
 8. register its own record when a deadline passes with no answer, before any other document of the agreement (7.5);
 9. keep the records in the order of the chain (3.3);
 10. give each party of the agreement every record of the agreement.
@@ -903,7 +903,7 @@ A fee of a registry or a marketplace is not a member of the Terms. A registry ca
 
 - **A signature has a marker.** A signature over 32 bare bytes can also be a valid signature for a different system that signs a 32-byte hash. In the method `ed25519`, the signed message thus starts with `osa:document:` or `osa:registration:` (3.2.2), and a signature for a document is not a valid signature for a registration. A signer computes the hash from the document, so that no one can give it a hash of unknown content to sign. The marker does not protect a key that signs any bytes that a different system gives to it.
 - **Weak public keys.** For a public key of small order, a person with no private key can make a signature that is valid. Libraries also differ for such a key: one library accepts the signature, and a different library refuses it. The key rule (3.2.2) refuses such a key in the Terms.
-- **The method is in the Terms, and the proofs are in the registration.** The method of a role is in the Terms, under the proofs of the client and the provider, and no one can change it after they sign. A record does not name a method, so no one can move a proof to a different method. The registration hash covers the proofs of the record (3.3). A registry that changes a proof of a registered record makes a second registration with the same `previous_hash`, and that is proof against the registry.
+- **The method is in the Terms, and the proofs are in the registration.** The method of a role is in the Terms, under the proofs of the client and the provider, and no one can change it after they sign. A record does not name a method, so no one can move a proof to a different method. The registration hash covers the list `signatures` of the record (3.3). A registry that changes a proof of a registered record makes a second registration with the same `previous_hash`, and that is proof against the registry.
 - **What a method asks a reader to trust.** With the method `ed25519`, a reader trusts no one for a proof. A method of a layer can ask for more: it can use data that is not in the record, or the word of a third party. The description of the method says so (3.2.1). The method of each role is in the Terms, so a party sees it before it signs. A party that signs Terms accepts the methods of the other roles.
 - **No key rotation.** The object of a party is fixed for all versions of an agreement. With the method `ed25519`, the key of the party is thus fixed. A party that loses its key cannot sign under the agreement. A stolen key signs valid documents.
 - **The registry sets the time and the order.** Deadlines count from `registered_at`, not from the clock of a party, and the order of the records is the order of the chain that the registry builds (3.3). A registry can delay a document, hold it or refuse it, and it can register its own record late. This is not a defect of the format. The registry is responsible for its speed and for its honesty, and the client and the provider select the registry when they sign the Terms. No rule extends a deadline when the registry is slow or not available.
