@@ -48,7 +48,7 @@
       ]
     },
     "ed25519_key": {
-      "description": "The key of a role in the method ed25519: the 32 bytes of an Ed25519 public key in base58. The schema cannot check the key rule of section 3.2.2: the bytes decode to a point of the curve, and the point does not have small order.",
+      "description": "The key of a role in the method ed25519: the 32 bytes of an Ed25519 public key in base58. The schema cannot check the key rule of the method (methods/ed25519.md): the bytes decode to a point of the curve, and the point does not have small order.",
       "type": "string",
       "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"
     },

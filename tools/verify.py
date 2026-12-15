@@ -129,7 +129,7 @@ class Method:
 
 
 def ed25519_holder(holder: dict) -> None:
-    """The key rule of section 3.2.2 for the key of a role."""
+    """The key rule of the method `ed25519` (methods/ed25519.md) for the key of a role."""
     try:
         osa.check_public_key(holder["key"])
     except ValueError as error:
@@ -137,7 +137,7 @@ def ed25519_holder(holder: dict) -> None:
 
 
 def ed25519_proof_is_valid(holder: dict, proof: dict, purpose: str, hex_hash: str) -> bool:
-    """The check of section 3.2.2: the members of the proof, then the signature of the marker and the hash."""
+    """The check of the method `ed25519` (methods/ed25519.md): the members of the proof, then the signature of the marker and the hash."""
     validate(proof, "ed25519_proof")
     return osa.signature_is_valid(holder["key"], proof["signature"], osa.signed_message(osa.MARKERS[purpose], hex_hash))
 
@@ -366,7 +366,7 @@ class Agreement:
         """Check a proof by the method of its holder.
 
         With the method `attested`, the proof has the proof of the attester for the attestation
-        hash (section 3.2.3). The schema lets only a role that signs documents have that method.
+        hash (methods/attested.md). The schema lets only a role that signs documents have that method.
         """
         if holder["method"] != "attested":
             return self.methods[holder["method"]].proof_is_valid(holder, proof, purpose, hex_hash)
@@ -685,7 +685,7 @@ def check_manifests(folder: pathlib.Path, data: dict) -> None:
 
 
 def check_evidence(agreement: Agreement, data: dict) -> None:
-    """The evidence of the proofs of the method `attested` (section 3.2.3). A file can have it, and no rule asks for it."""
+    """The evidence of the proofs of the method `attested` (methods/attested.md). A file can have it, and no rule asks for it."""
     named: dict[str, list[tuple]] = {}
     for record in data["records"]:
         document = record["document"]

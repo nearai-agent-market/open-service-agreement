@@ -660,7 +660,7 @@ class Records(Case):
 
 
 class Keys(Case):
-    """The key rule of section 3.2.2: a public key is a point of the curve, and the point does not have small order."""
+    """The key rule of the method `ed25519` (methods/ed25519.md): a public key is a point of the curve, and the point does not have small order."""
 
     def base_point(self) -> osa.Point:
         y = 4 * pow(5, -1, osa.FIELD_PRIME) % osa.FIELD_PRIME
@@ -833,7 +833,7 @@ class Methods(Case):
 
 
 class Attested(Case):
-    """The method `attested` (section 3.2.3): a role with no key, and an attester that makes its proofs."""
+    """The method `attested` (methods/attested.md): a role with no key, and an attester that makes its proofs."""
 
     def accepted_job(self, scenario: Scenario) -> dict:
         charge = scenario.job()

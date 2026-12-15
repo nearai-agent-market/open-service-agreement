@@ -1,6 +1,6 @@
 # Example: one job, a client with no key
 
-A client orders one audit of a site at a fixed price of 15 USDC. The provider delivers on time and the client accepts. The client has no key: it signs in to the product of the registry with a password and a code from an email. The registry is the **attester** of the client: it states in each record of the client that the client approved the document. This is the method `attested`, section 3.2.3 of the [specification](../../spec/osa-0.1.md).
+A client orders one audit of a site at a fixed price of 15 USDC. The provider delivers on time and the client accepts. The client has no key: it signs in to the product of the registry with a password and a code from an email. The registry is the **attester** of the client: it states in each record of the client that the client approved the document. This is the method [`attested`](../../methods/attested.md) of the [specification](../../spec/osa-0.1.md).
 
 The job, the brief and the delivery are the same as in [`examples/single-job`](../single-job). The agreement is a different one: it has its own `agreement_id`, so its records make a chain of their own.
 

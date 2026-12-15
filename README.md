@@ -47,6 +47,7 @@ OSA does not move money, hold money, find a provider or store the work. A produc
 | Path | Content |
 |---|---|
 | [`spec/osa-0.1.md`](spec/osa-0.1.md) | The specification: the types, the three documents, the rules, the duties of the registry, the open issues. |
+| [`methods`](methods) | The methods by which a role signs, one file for each method: [`ed25519`](methods/ed25519.md) and [`attested`](methods/attested.md). Each file is a part of the specification. |
 | [`schema/osa-0.1.schema.json`](schema/osa-0.1.schema.json) | JSON Schema (2020-12) for Terms, Charge, Event, a record and a manifest. |
 | [`docs/flows.md`](docs/flows.md) | Four flows with sequence diagrams: one job, a weekly job, a disputed job, pay per request. |
 | [`examples/single-job`](examples/single-job) | The records of one job that the client accepts, with real hashes and Ed25519 signatures made from test keys. |
@@ -106,7 +107,7 @@ The script checks these things:
 
 - the JSON profile: no member written two times, no fraction, no `null`, and each document, record and manifest against the schema;
 - every hash, every proof of the methods `ed25519` and `attested`, each signature with its marker (`osa:document:`, `osa:registration:` or `osa:attestation:`), and the signers of each document type;
-- the object of each role in Terms, and of each attester: the method is `ed25519` or `attested`, the registry and an attester do not have the method `attested`, and each key follows the key rule of section 3.2.2, so it is a point of the curve, and the point does not have small order;
+- the object of each role in Terms, and of each attester: the method is `ed25519` or `attested`, the registry and an attester do not have the method `attested`, and each key follows the key rule of the method `ed25519`, so it is a point of the curve, and the point does not have small order;
 - the evidence of the proofs of the method `attested`, when the file has it: its hash, and the document, the role and the `id` that it names;
 - the registration: the first record names no record, each later record names the registration of the record before it in `previous_hash`, the `hash` of each registration is the value that the script computes again from the document hash, the hash of the list `signatures`, the time and `previous_hash`, the times do not go back, and the proof of the registry covers `osa:registration:` and the registration hash;
 - the Terms versions: the chain of `previous_hash`, the members that cannot change, the times in sections 5.1 and 5.9;
@@ -122,7 +123,7 @@ The script does not check these things:
 - that a `late` record exists for a scheduled unit that never gets an `open` event. The script cannot list the scheduled units. It does check such a record when the record is there, and it does ask for the record when an `open` event for the unit comes at or after the delivery deadline.
 - an Event about a statement in mode `statement`. An `accept`, a `contest` or a `silence` for a statement fails with the words "cannot check", because the specification does not say how an Event names a statement (open issue 5).
 - a proof of a method of a layer. The script knows only the methods `ed25519` and `attested`, and it refuses Terms that name a different method.
-- the duties of an attester in section 3.2.3. No check of the records finds a proof that an attester made with no approval of the holder of the role.
+- the duties of an attester in [`methods/attested.md`](methods/attested.md). No check of the records finds a proof that an attester made with no approval of the holder of the role.
 - the other points that section 12 of the specification leaves open.
 
 The script uses the time zone database of the computer. It is a check of the examples and of the text. It is not a registry, and a pass does not make a set of records safe for real money.

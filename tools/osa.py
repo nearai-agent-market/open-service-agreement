@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-# The marker at the start of a signed message of the method `ed25519` (section 3.2.2). It is not written in a record.
+# The marker at the start of a signed message of the method `ed25519` (methods/ed25519.md). It is not written in a record.
 DOCUMENT_MARKER = b"osa:document:"
 REGISTRATION_MARKER = b"osa:registration:"
 ATTESTATION_MARKER = b"osa:attestation:"
@@ -94,7 +94,7 @@ def registration_hash(doc_hash: str, signatures: list, registered_at: str, previ
 
 
 def attestation_hash(doc_hash: str, evidence_hash: str, role: str) -> str:
-    """The hash that the attester of a role signs, in the method `attested` (section 3.2.3)."""
+    """The hash that the attester of a role signs, in the method `attested` (methods/attested.md)."""
     return document_hash({"document_hash": doc_hash, "evidence_hash": evidence_hash, "role": role})
 
 
@@ -146,7 +146,7 @@ def multiply_point(point: Point, times: int) -> Point:
 
 
 def check_public_key(public_key: str) -> None:
-    """Raise ValueError when the key breaks the key rule of section 3.2.2."""
+    """Raise ValueError when the key breaks the key rule of the method `ed25519` (methods/ed25519.md)."""
     point = decode_point(public_key_bytes(public_key))
     if point is None:
         raise ValueError("the public key does not decode to a point of the curve")
