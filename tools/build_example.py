@@ -13,6 +13,7 @@ EXAMPLES = pathlib.Path(__file__).resolve().parent.parent / "examples"
 SEED = "osa-0.1-example"
 SIGNERS = {"terms": ["client", "provider"], "charge": ["provider"]}
 ROLES = ("client", "provider", "arbiter", "registry")
+CLIENT_ID = "registry.example/users/alice"
 
 
 def test_key(name: str, seed: str = SEED) -> Ed25519PrivateKey:
@@ -32,14 +33,18 @@ class Ledger:
     """The records of one agreement. It signs for each role and it registers as the registry does.
 
     `attesters` gives the roles that have no key. For each such role, it names the key of the
-    attester that makes the proofs of the role.
+    attester that makes the proofs of the role. The roles in `nep413_roles` sign with a NEAR
+    wallet, by the method `nep413`.
     """
 
-    def __init__(self, agreement_id: str, seed: str = SEED, attesters: dict[str, str] | None = None) -> None:
+    def __init__(
+        self, agreement_id: str, seed: str = SEED, attesters: dict[str, str] | None = None, nep413_roles: tuple[str, ...] = ()
+    ) -> None:
         self.agreement_id = agreement_id
         self.seed = seed
         self.keys = {role: test_key(role, seed) for role in ROLES}
         self.attesters = attesters or {}
+        self.nep413_roles = nep413_roles
         self.holders: dict[str, dict] = {}
         self.records: list[dict] = []
         self.evidence: dict[str, dict] = {}
@@ -51,12 +56,14 @@ class Ledger:
         """The object of a role, or of an attester, in Terms.
 
         A role in `attesters` gets the method `attested`. The object of its attester must exist
-        before. Each other name gets the method `ed25519`.
+        before. A role in `nep413_roles` gets the method `nep413`. Each other name gets the method
+        `ed25519`.
         """
         if name in self.attesters:
             holder = {"id": holder_id, "method": "attested", "attester": copy.deepcopy(self.holders[self.attesters[name]])}
         else:
-            holder = {"id": holder_id, "method": "ed25519", "key": self.public_key(name)}
+            method = "nep413" if name in self.nep413_roles else "ed25519"
+            holder = {"id": holder_id, "method": method, "key": self.public_key(name)}
         self.holders[name] = holder
         return holder
 
@@ -83,10 +90,20 @@ class Ledger:
         attestation_hash = osa.attestation_hash(doc_hash, evidence_hash, role)
         return {"evidence_hash": evidence_hash, "attester_proof": self.proof(self.attesters[role], "attestation", attestation_hash)}
 
+    def nep413_proof(self, role: str, doc_hash: str, callback_url: str | None = None) -> dict:
+        """The proof of a role that has the method `nep413`: the signature of a NEAR wallet for the document and for the registry of the Terms."""
+        signed = osa.nep413_document_bytes(doc_hash, self.holders["registry"]["id"], callback_url)
+        proof = {"signature": osa.sign(self.keys[role], signed)}
+        if callback_url is not None:
+            proof["callback_url"] = callback_url
+        return proof
+
     def document_proof(self, role: str, doc_hash: str, approved_at: str) -> dict:
         """The proof of a role for a document. `approved_at` is for a role that has the method `attested`."""
         if role in self.attesters:
             return self.attested_proof(role, doc_hash, approved_at)
+        if role in self.nep413_roles:
+            return self.nep413_proof(role, doc_hash)
         return self.proof(role, "document", doc_hash)
 
     def registration(self, doc_hash: str, signatures: list, registered_at: str, previous_hash: str | None) -> dict:
@@ -129,7 +146,7 @@ class Ledger:
         return record
 
 
-def audit_terms(ledger: Ledger, brief_hash: str) -> dict:
+def audit_terms(ledger: Ledger, brief_hash: str, client_id: str = CLIENT_ID) -> dict:
     registry = ledger.holder("registry", "registry.example")
     return {
         **ledger.header("terms"),
@@ -137,7 +154,7 @@ def audit_terms(ledger: Ledger, brief_hash: str) -> dict:
         "offer_expires_at": "2027-01-12T08:00:00Z",
         "effective_at": "2027-01-11T08:00:00Z",
         "parties": {
-            "client": ledger.holder("client", "registry.example/users/alice"),
+            "client": ledger.holder("client", client_id),
             "provider": ledger.holder("provider", "registry.example/agents/auditor"),
         },
         "brief_hash": brief_hash,
@@ -168,9 +185,13 @@ def audit_terms(ledger: Ledger, brief_hash: str) -> dict:
     }
 
 
-def audit_job(folder: pathlib.Path, agreement_id: str, open_id: str, charge_id: str, attesters: dict[str, str] | None = None):
-    """The first three records of each example: the Terms, the `open` event and the Charge."""
-    ledger = Ledger(agreement_id, attesters=attesters)
+def audit_job(folder: pathlib.Path, agreement_id: str, open_id: str, charge_id: str, client_id: str = CLIENT_ID, **role_methods):
+    """The first three records of each example: the Terms, the `open` event and the Charge.
+
+    `role_methods` gives the roles that do not have the method `ed25519`: the `attesters` or the
+    `nep413_roles` of the ledger.
+    """
+    ledger = Ledger(agreement_id, **role_methods)
     brief = {
         "salt": test_salt("brief"),
         "title": "Site audit of example.com",
@@ -178,7 +199,7 @@ def audit_job(folder: pathlib.Path, agreement_id: str, open_id: str, charge_id: 
         "files": [file_entry(folder, "pages.csv", "text/csv")],
     }
     brief_hash = osa.document_hash(brief)
-    terms = ledger.register(audit_terms(ledger, brief_hash), "2027-01-11T07:50:03Z", approved_at="2027-01-11T07:49:40Z")
+    terms = ledger.register(audit_terms(ledger, brief_hash, client_id), "2027-01-11T07:50:03Z", approved_at="2027-01-11T07:49:40Z")
 
     open_event = ledger.register(
         {
@@ -276,7 +297,7 @@ def attested_client() -> tuple[pathlib.Path, dict]:
         "6c2e8a4f-0b1d-4c3e-9a5f-7d8e9f0a1b2c",
         "1f3a5c7e-9b2d-4f6a-8c0e-2a4c6e8f0b1d",
         "9d7b5f3a-1c2e-4a6c-8e0f-b2d4f6a8c0e2",
-        {"client": "registry"},
+        attesters={"client": "registry"},
     )
     ledger.register(
         {
@@ -294,8 +315,35 @@ def attested_client() -> tuple[pathlib.Path, dict]:
     return folder, {"records": ledger.records, "manifests": manifests, "evidence": ledger.evidence}
 
 
+def nep413_client() -> tuple[pathlib.Path, dict]:
+    """The job of the first example, but the client signs with a NEAR wallet, by the method `nep413`."""
+    folder = EXAMPLES / "nep413-client"
+    ledger, terms, charge, manifests = audit_job(
+        folder,
+        "2b7d9f1c-4e6a-4c8e-a0b2-d4f6a8c0e2a4",
+        "7c9e1a3b-5d7f-4b9d-8f1a-3c5e7a9b1d3f",
+        "e1a3c5d7-9f1b-4d3f-b5a7-c9e1a3b5d7f9",
+        client_id="alice.near",
+        nep413_roles=("client",),
+    )
+    ledger.register(
+        {
+            **ledger.header("event"),
+            "event_id": "5f7a9c1e-3b5d-4f7a-9c1e-3a5c7e9a1c3e",
+            "terms_hash": terms["document_hash"],
+            "kind": "accept",
+            "issued_by": "client",
+            "issued_at": "2027-01-13T07:15:00Z",
+            "charge_hash": charge["document_hash"],
+            "extensions": {},
+        },
+        "2027-01-13T07:15:02Z",
+    )
+    return folder, {"records": ledger.records, "manifests": manifests}
+
+
 def main() -> None:
-    for build in (single_job, silent_acceptance, attested_client):
+    for build in (single_job, silent_acceptance, attested_client, nep413_client):
         folder, output = build()
         (folder / "records.json").write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(folder.name)

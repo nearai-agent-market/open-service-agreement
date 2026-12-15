@@ -1,0 +1,220 @@
+{
+  "records": [
+    {
+      "document": {
+        "spec": "osa",
+        "spec_version": "0.1",
+        "type": "terms",
+        "agreement_id": "2b7d9f1c-4e6a-4c8e-a0b2-d4f6a8c0e2a4",
+        "version": 1,
+        "offer_expires_at": "2027-01-12T08:00:00Z",
+        "effective_at": "2027-01-11T08:00:00Z",
+        "parties": {
+          "client": {
+            "id": "alice.near",
+            "method": "nep413",
+            "key": "Bo1UJCvMCGnoBH9JNubSS8rgR6wyuXe4wkdQZ4B84vTi"
+          },
+          "provider": {
+            "id": "registry.example/agents/auditor",
+            "method": "ed25519",
+            "key": "9kQXsqDiuCmGRr2RUxZDLcH9yCH2BKMXka2ab7LodCNY"
+          }
+        },
+        "brief_hash": "f32803aebe0714c852cf68c8c6b82dd3f4183b989a6f9a900229ead9080e134f",
+        "asset": {
+          "id": "USDC",
+          "decimals": 6
+        },
+        "rates": [
+          {
+            "service": "site_audit",
+            "unit": "audit",
+            "fixed_price": "15000000",
+            "delivery_period": {
+              "unit": "day",
+              "count": 2
+            },
+            "settle": {
+              "mode": "acceptance",
+              "acceptance_period": {
+                "unit": "day",
+                "count": 3
+              },
+              "on_silence": "accept"
+            }
+          }
+        ],
+        "limits": {
+          "total_cap": "15000000"
+        },
+        "term": {
+          "starts_at": "2027-01-11T08:00:00Z",
+          "ends_at": "2027-01-25T08:00:00Z",
+          "timezone": "Europe/Kyiv",
+          "notice_period": {
+            "unit": "day",
+            "count": 1
+          },
+          "dormancy_period": {
+            "unit": "day",
+            "count": 7
+          }
+        },
+        "registry": {
+          "id": "registry.example",
+          "method": "ed25519",
+          "key": "61sJfw9ZVpu6Kt1CEeEZP8zdztQ1sor5qw66fcX4btFf"
+        },
+        "extensions": {}
+      },
+      "document_hash": "cef223f027c8ced589dd7e5a537c59283917ea197245bdb12aec76e708a3c57c",
+      "signatures": [
+        {
+          "role": "client",
+          "proof": {
+            "signature": "4twuPSo9pSDEN6qBnLgu4J9qa5ecr1j5qeebsieyoaBE8TPZHV8nTL9mLbh4NPnEn6sk7wLePFawSHt6462vjQVo"
+          }
+        },
+        {
+          "role": "provider",
+          "proof": {
+            "signature": "4XrCehKcvZgKoLVMVHTbdKd35EtwufGxoUDxYQoGe6hjhwDPBQA86ECr69fsGCjYCoqN9Ftw4j2t8V2mBpsK2q9i"
+          }
+        }
+      ],
+      "registration": {
+        "hash": "354934d102c73a900778ad0f7bfffcc2abffd9ccf93d0f474914215ddb8b0b42",
+        "registered_at": "2027-01-11T07:50:03Z",
+        "proof": {
+          "signature": "EGTmzSGrzVmfxEkYWqW6kE8QQeLXRAPuZScApTYWQHWy1zBpLuS3NJ2PPxzsfq6bB7VTdzQzM1Ai6iSz4PHEy63"
+        }
+      }
+    },
+    {
+      "document": {
+        "spec": "osa",
+        "spec_version": "0.1",
+        "type": "event",
+        "agreement_id": "2b7d9f1c-4e6a-4c8e-a0b2-d4f6a8c0e2a4",
+        "event_id": "7c9e1a3b-5d7f-4b9d-8f1a-3c5e7a9b1d3f",
+        "terms_hash": "cef223f027c8ced589dd7e5a537c59283917ea197245bdb12aec76e708a3c57c",
+        "kind": "open",
+        "issued_by": "provider",
+        "issued_at": "2027-01-11T08:06:00Z",
+        "service": "site_audit",
+        "extensions": {}
+      },
+      "document_hash": "10a26310dffe9b7a0ae715a7010b16a812fe95a48bb6e0b36b26278a4d366a94",
+      "signatures": [
+        {
+          "role": "provider",
+          "proof": {
+            "signature": "ys4j41GHXfMEbSTBZmXUyfJ23fjp4trzYcNnzf8ifsUwzNTKaCBnH5JhPWoLDM9RQUGu1wanhb9BJAeEH3Z6Vob"
+          }
+        }
+      ],
+      "registration": {
+        "hash": "13e4ac1114d8c29a1a41b8f3de682463f740bd27e6dc937670832023f59c4f79",
+        "previous_hash": "354934d102c73a900778ad0f7bfffcc2abffd9ccf93d0f474914215ddb8b0b42",
+        "registered_at": "2027-01-11T08:06:01Z",
+        "proof": {
+          "signature": "Wi8kkL9z9XrFAJb2V2ifTUuNnNdeYFytFcn71fjnnYjBddrBN2ua6g7BdYoZEE1xBTEBBHuqDWjbKjKGLSAcZ3n"
+        }
+      }
+    },
+    {
+      "document": {
+        "spec": "osa",
+        "spec_version": "0.1",
+        "type": "charge",
+        "agreement_id": "2b7d9f1c-4e6a-4c8e-a0b2-d4f6a8c0e2a4",
+        "charge_id": "e1a3c5d7-9f1b-4d3f-b5a7-c9e1a3b5d7f9",
+        "terms_hash": "cef223f027c8ced589dd7e5a537c59283917ea197245bdb12aec76e708a3c57c",
+        "service": "site_audit",
+        "quantity": 1,
+        "amount": "15000000",
+        "event_hash": "10a26310dffe9b7a0ae715a7010b16a812fe95a48bb6e0b36b26278a4d366a94",
+        "delivery_hash": "78980a8a91b373410a2e0e8bc5dfa3175f25b4eec7b1896d18dd2addf68dc4ea",
+        "issued_at": "2027-01-12T13:40:00Z",
+        "extensions": {}
+      },
+      "document_hash": "646f5da1e495f8cbb36cd4ea781d2940e170c360a30abd4ab1b0265dcf97c8e3",
+      "signatures": [
+        {
+          "role": "provider",
+          "proof": {
+            "signature": "2QoPaLhs5fB5yJ2DiMdk2jByxEFxCNcKGXMUXYgESP3AqjfDRxem3Htoxrhw2hWMXsQc15uFgivP8zXxuyY8SoX6"
+          }
+        }
+      ],
+      "registration": {
+        "hash": "8f2e7140df80a444a09e6828f136b2b6e8ee29754598d8681c7fd59e739e73d3",
+        "previous_hash": "13e4ac1114d8c29a1a41b8f3de682463f740bd27e6dc937670832023f59c4f79",
+        "registered_at": "2027-01-12T13:40:05Z",
+        "proof": {
+          "signature": "5jX2KfBPT6hBM9LeFmCmB23vS7R83DGGGKPnu965F3ueacPxW1mmnk7CQdpzbBLSw8UGNmypDP7RT8EQBQrSxcCN"
+        }
+      }
+    },
+    {
+      "document": {
+        "spec": "osa",
+        "spec_version": "0.1",
+        "type": "event",
+        "agreement_id": "2b7d9f1c-4e6a-4c8e-a0b2-d4f6a8c0e2a4",
+        "event_id": "5f7a9c1e-3b5d-4f7a-9c1e-3a5c7e9a1c3e",
+        "terms_hash": "cef223f027c8ced589dd7e5a537c59283917ea197245bdb12aec76e708a3c57c",
+        "kind": "accept",
+        "issued_by": "client",
+        "issued_at": "2027-01-13T07:15:00Z",
+        "charge_hash": "646f5da1e495f8cbb36cd4ea781d2940e170c360a30abd4ab1b0265dcf97c8e3",
+        "extensions": {}
+      },
+      "document_hash": "7a39296057100133f9c647ee1132f6d9c68f0b40dd4720de83457ddeb1c7ecde",
+      "signatures": [
+        {
+          "role": "client",
+          "proof": {
+            "signature": "AtrVLZPFQCCeKhZBatKX7qzYk9dUabpeoMcjWCQm4L9AWVjECtLKjKnSa41WM8utcYBfLrE7xuLmjrBy3JViQiz"
+          }
+        }
+      ],
+      "registration": {
+        "hash": "47e77945456ee651755495dfa88811d11943fa68bcc79954071c8c146222d712",
+        "previous_hash": "8f2e7140df80a444a09e6828f136b2b6e8ee29754598d8681c7fd59e739e73d3",
+        "registered_at": "2027-01-13T07:15:02Z",
+        "proof": {
+          "signature": "4SbbUgZdF8saXBUaEib7sQW7ATBHbUcrGazQFyrt9zEJQEosLsuUc23K3WnrLbWgSfTs5QA9JVJjebir2yhX4P1V"
+        }
+      }
+    }
+  ],
+  "manifests": {
+    "f32803aebe0714c852cf68c8c6b82dd3f4183b989a6f9a900229ead9080e134f": {
+      "salt": "eb37f41cfe215e7276f6dcb063f50e3f",
+      "title": "Site audit of example.com",
+      "text": "Audit the pages listed in pages.csv. For each page, say whether it is indexed and what to fix.",
+      "files": [
+        {
+          "name": "pages.csv",
+          "media_type": "text/csv",
+          "size": 157,
+          "hash": "69b4445948fac81650bbbf6e16004a2016f6ec95349a8733d32b08bc77cec2fb"
+        }
+      ]
+    },
+    "78980a8a91b373410a2e0e8bc5dfa3175f25b4eec7b1896d18dd2addf68dc4ea": {
+      "salt": "2a3db67456afa00034a663aa802def3b",
+      "text": "The audit is ready: 4 pages, 4 recommendations. The report is in audit.md.",
+      "files": [
+        {
+          "name": "audit.md",
+          "media_type": "text/markdown",
+          "size": 606,
+          "hash": "d95f4ec6101ed1e5913fdd3ce45a438de19a00c28a2d0bd26535f8653d2d6ba1"
+        }
+      ]
+    }
+  }
+}

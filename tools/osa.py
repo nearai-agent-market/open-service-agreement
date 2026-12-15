@@ -15,6 +15,8 @@ REGISTRATION_MARKER = b"osa:registration:"
 ATTESTATION_MARKER = b"osa:attestation:"
 # The marker for each purpose of a proof (section 3.2.1).
 MARKERS = {"document": DOCUMENT_MARKER, "registration": REGISTRATION_MARKER, "attestation": ATTESTATION_MARKER}
+# The tag at the start of the bytes of a message of NEP-413. A NEAR wallet signs the SHA-256 hash of those bytes. No transaction of NEAR starts with the tag.
+NEP413_TAG = 2**31 + 413
 MAX_INTEGER = 2**53 - 1
 
 # The curve of Ed25519 (RFC 8032, section 5.1): -x^2 + y^2 = 1 + d x^2 y^2 over the integers modulo the prime.
@@ -98,6 +100,24 @@ def attestation_hash(doc_hash: str, evidence_hash: str, role: str) -> str:
     return document_hash({"document_hash": doc_hash, "evidence_hash": evidence_hash, "role": role})
 
 
+def borsh_string(text: str) -> bytes:
+    """A string in Borsh: the count of its UTF-8 bytes in 4 bytes, the lowest byte first, then the bytes."""
+    data = text.encode("utf-8")
+    return len(data).to_bytes(4, "little") + data
+
+
+def nep413_signed_bytes(message: str, nonce: bytes, recipient: str, callback_url: str | None = None) -> bytes:
+    """The 32 bytes that a NEAR wallet signs for a message (NEP-413): SHA-256 of the tag and of the payload in Borsh. The nonce is 32 bytes."""
+    payload = borsh_string(message) + nonce + borsh_string(recipient)
+    payload += b"\x00" if callback_url is None else b"\x01" + borsh_string(callback_url)
+    return hashlib.sha256(NEP413_TAG.to_bytes(4, "little") + payload).digest()
+
+
+def nep413_document_bytes(doc_hash: str, recipient: str, callback_url: str | None = None) -> bytes:
+    """The bytes that a wallet signs for a document in the method `nep413` (methods/nep413.md). The recipient is the `id` of the registry."""
+    return nep413_signed_bytes(DOCUMENT_MARKER.decode() + doc_hash, bytes.fromhex(doc_hash), recipient, callback_url)
+
+
 def public_key_bytes(public_key: str) -> bytes:
     """Return the 32 bytes of a public key, or raise ValueError when the text is not such a key."""
     data = b58decode(public_key)
@@ -146,7 +166,7 @@ def multiply_point(point: Point, times: int) -> Point:
 
 
 def check_public_key(public_key: str) -> None:
-    """Raise ValueError when the key breaks the key rule of the method `ed25519` (methods/ed25519.md)."""
+    """Raise ValueError when the key breaks the key rule (methods/ed25519.md). The methods `ed25519` and `nep413` have this rule."""
     point = decode_point(public_key_bytes(public_key))
     if point is None:
         raise ValueError("the public key does not decode to a point of the curve")

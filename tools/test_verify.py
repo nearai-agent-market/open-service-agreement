@@ -4,6 +4,7 @@
 Each bad set is signed in full with the test keys, so that it fails for the rule that it breaks
 and not for a signature.
 """
+import base64
 import contextlib
 import copy
 import functools
@@ -87,7 +88,7 @@ def layer_message(purpose: str, hex_hash: str) -> bytes:
     return b"method of the tests\n" + purpose.encode() + b"\n" + bytes.fromhex(hex_hash)
 
 
-def layer_proof_is_valid(holder: dict, proof: dict, purpose: str, hex_hash: str) -> bool:
+def layer_proof_is_valid(holder: dict, proof: dict, purpose: str, hex_hash: str, terms: dict) -> bool:
     """The check of that method. A proof has a `signature`. It can have a `note`, and the check does not read it."""
     return osa.signature_is_valid(holder["key"], proof["signature"], layer_message(purpose, hex_hash))
 
@@ -123,8 +124,14 @@ class Ledger(build.Ledger):
     `attesters` that is not a role gets a key of its own, and its `id` is its name and `.example`.
     """
 
-    def __init__(self, agreement_id: str, layer_roles: tuple[str, ...] = (), attesters: dict[str, str] | None = None) -> None:
-        super().__init__(agreement_id, attesters=attesters)
+    def __init__(
+        self,
+        agreement_id: str,
+        layer_roles: tuple[str, ...] = (),
+        attesters: dict[str, str] | None = None,
+        nep413_roles: tuple[str, ...] = (),
+    ) -> None:
+        super().__init__(agreement_id, attesters=attesters, nep413_roles=nep413_roles)
         self.layer_roles = layer_roles
         for name in sorted(set(self.attesters.values()) - set(build.ROLES)):
             self.keys[name] = build.test_key(name)
@@ -181,18 +188,20 @@ class Scenario:
         registered_at: str = SIGNED,
         layer_roles: tuple[str, ...] = (),
         attesters: dict[str, str] | None = None,
+        nep413_roles: tuple[str, ...] = (),
         methods: dict | None = None,
     ) -> None:
         """The Terms of the example, with these changes.
 
         The roles in `layer_roles` have the method of the layer in the Terms, and the keys in it
         make their proofs by that method. `attesters` gives the roles that have the method
-        `attested`, each with the name of the key of its attester. `methods` are the methods of
-        layers that the verifier knows. `evidence` goes to the file when a test sets it.
+        `attested`, each with the name of the key of its attester. The roles in `nep413_roles`
+        have the method `nep413`. `methods` are the methods of layers that the verifier knows.
+        `evidence` goes to the file when a test sets it.
         """
         self.folder = folder
         self.methods = methods
-        self.ledger = Ledger(AGREEMENT, layer_roles, attesters)
+        self.ledger = Ledger(AGREEMENT, layer_roles, attesters, nep413_roles)
         self.ids = itertools.count(1)
         self.manifests: dict = {}
         self.evidence: dict | None = None
@@ -286,7 +295,7 @@ class Examples(Case):
             self.assertEqual(verify.check_folder(folder), 4, folder.name)
 
     def test_build_gives_the_same_bytes(self) -> None:
-        for make in (build.single_job, build.silent_acceptance, build.attested_client):
+        for make in (build.single_job, build.silent_acceptance, build.attested_client, build.nep413_client):
             folder, output = make()
             text = json.dumps(output, ensure_ascii=False, indent=2) + "\n"
             self.assertEqual((folder / "records.json").read_text(encoding="utf-8"), text, folder.name)
@@ -297,6 +306,14 @@ class Examples(Case):
         self.assertEqual([record["document"].get("kind") or record["document"]["type"] for record in output["records"]], ["terms", "open", "charge", "accept"])
         self.assertEqual(sorted(proof["evidence_hash"] for proof in proofs), sorted(output["evidence"]))
         self.assertEqual(len(output["evidence"]), 2)
+
+    def test_the_fourth_example_has_a_client_that_signs_with_a_wallet(self) -> None:
+        _, output = build.nep413_client()
+        parties = output["records"][0]["document"]["parties"]
+        self.assertEqual({name: parties["client"][name] for name in ("id", "method")}, {"id": "alice.near", "method": "nep413"})
+        self.assertEqual(parties["provider"]["method"], "ed25519")
+        proofs = [item["proof"] for record in output["records"] for item in record["signatures"] if item["role"] == "client"]
+        self.assertEqual([sorted(proof) for proof in proofs], [["signature"], ["signature"]])
 
     def test_the_documents_of_the_first_example_keep_their_hashes(self) -> None:
         _, output = build.single_job()
@@ -1056,6 +1073,212 @@ class Attested(Case):
         scenario.evidence = copy.deepcopy(scenario.ledger.evidence)
         scenario.evidence[proof["evidence_hash"]]["approved_at"] = "2027-02-30T08:00:00Z"
         self.assertFails(scenario, "approved_at: '2027-02-30T08:00:00Z' is not a moment of the calendar")
+
+
+class Nep413(Case):
+    """The method `nep413` (methods/nep413.md): a role whose holder signs with a NEAR wallet."""
+
+    # The tests of the library near-api-js (test/unit/signers/key_pair_signer.test.ts) have these values:
+    # the nonce and the signatures in base64, and the private key of this public key.
+    NEAR_KEY = "2RM3EotCzEiVobm6aMjaup43k8cFffR4KHFtrqbZ79Qy"
+    NEAR_NONCE = base64.b64decode("KNV0cOpvJ50D5vfF9pqWom8wo2sliQ4W+Wa7uZ3Uk6Y=")
+    NEAR_SIGNATURES = {
+        None: "NnJgPU1Ql7ccRTITIoOVsIfElmvH1RV7QAT4a9Vh6ShCOnjIzRwxqX54JzoQ/nK02p7VBMI2vJn48rpImIJwAw==",
+        "http://localhost:3000": "zzZQ/GwAjrZVrTIFlvmmQbDQHllfzrr8urVWHaRt5cPfcXaCSZo35c5LDpPpTKivR6BxLyb3lcPM0FfCW5lcBQ==",
+    }
+    CALLBACK = "https://registry.example/signed"
+
+    def accepted_job(self, scenario: Scenario) -> dict:
+        charge = scenario.job()
+        return scenario.event("accept", "client", "2027-01-13T07:15:02Z", charge_hash=charge["document_hash"])
+
+    def note(self, **options) -> tuple[Scenario, dict]:
+        """A scenario where the client signs with a wallet, and a `note` event of the client."""
+        scenario = self.scenario(nep413_roles=("client",), **options)
+        return scenario, scenario.event("note", "client", OPENED)
+
+    def with_proof(self, scenario: Scenario, record: dict, proof: dict) -> Scenario:
+        record["signatures"][0]["proof"] = proof
+        scenario.seal(record)
+        return scenario
+
+    def signed_by_the_client(self, scenario: Scenario, signed: bytes) -> dict:
+        return {"signature": osa.sign(scenario.ledger.keys["client"], signed)}
+
+    # The signed bytes
+
+    def test_the_signed_bytes_are_those_that_a_library_of_near_signs(self) -> None:
+        signed = osa.nep413_signed_bytes("Hello NEAR!", self.NEAR_NONCE, "round-toad.testnet")
+        self.assertEqual(signed.hex(), "0198ecdf67dae6002236d212f4446cfc8ca66639f204caeacd5ef6f5c68d17fa")
+        for callback_url, in_base64 in self.NEAR_SIGNATURES.items():
+            with self.subTest(callback_url=callback_url):
+                signature = osa.b58encode(base64.b64decode(in_base64))
+                signed = osa.nep413_signed_bytes("Hello NEAR!", self.NEAR_NONCE, "example.near", callback_url)
+                self.assertTrue(osa.signature_is_valid(self.NEAR_KEY, signature, signed))
+                other = next(url for url in self.NEAR_SIGNATURES if url != callback_url)
+                self.assertFalse(osa.signature_is_valid(self.NEAR_KEY, signature, osa.nep413_signed_bytes("Hello NEAR!", self.NEAR_NONCE, "example.near", other)))
+
+    def test_the_signed_bytes_of_a_document(self) -> None:
+        doc_hash = "7a" * 32
+        message = b"osa:document:" + doc_hash.encode()
+        start = bytes.fromhex("9d010080") + bytes.fromhex("4d000000") + message + bytes.fromhex(doc_hash) + bytes.fromhex("10000000") + b"registry.example"
+        self.assertEqual(len(message), 77)
+        self.assertEqual(osa.nep413_document_bytes(doc_hash, "registry.example"), hashlib.sha256(start + b"\x00").digest())
+        with_callback = start + b"\x01" + bytes.fromhex("1f000000") + self.CALLBACK.encode()
+        self.assertEqual(osa.nep413_document_bytes(doc_hash, "registry.example", self.CALLBACK), hashlib.sha256(with_callback).digest())
+
+    def test_a_string_of_the_payload_has_the_count_of_its_bytes(self) -> None:
+        self.assertEqual(osa.borsh_string("реєстр"), bytes.fromhex("0c000000") + "реєстр".encode())
+
+    # Records that the check accepts
+
+    def test_a_client_that_signs_with_a_wallet(self) -> None:
+        scenario = self.scenario(nep413_roles=("client",))
+        parties = scenario.terms["document"]["parties"]
+        self.assertEqual(parties["client"], {"id": "registry.example/users/alice", "method": "nep413", "key": scenario.ledger.public_key("client")})
+        self.assertEqual(parties["provider"]["method"], "ed25519")
+        self.accepted_job(scenario)
+        self.assertPasses(scenario)
+
+    def test_the_two_parties_sign_with_wallets(self) -> None:
+        scenario = self.scenario(nep413_roles=("client", "provider"))
+        self.accepted_job(scenario)
+        self.assertPasses(scenario)
+
+    def test_a_proof_with_a_callback_url(self) -> None:
+        scenario, record = self.note()
+        proof = scenario.ledger.nep413_proof("client", record["document_hash"], self.CALLBACK)
+        self.assertEqual(sorted(proof), ["callback_url", "signature"])
+        self.assertPasses(self.with_proof(scenario, record, proof))
+
+    def test_a_second_version_of_the_terms(self) -> None:
+        scenario = self.scenario(nep413_roles=("client",))
+        document = copy.deepcopy(scenario.terms["document"])
+        document.update({"version": 2, "previous_hash": scenario.terms["document_hash"], "offer_expires_at": "2027-01-12T08:00:00Z"})
+        document.update({"effective_at": "2027-01-14T08:00:00Z", "limits": {"total_cap": "30000000"}})
+        scenario.ledger.register(document, "2027-01-12T08:00:00Z")
+        self.assertPasses(scenario)
+
+    # Records that the check refuses
+
+    def test_a_proof_of_the_method_ed25519_for_a_role_with_the_method_nep413(self) -> None:
+        scenario, record = self.note()
+        proof = {"signature": osa.sign_document(scenario.ledger.keys["client"], record["document_hash"])}
+        self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof is not valid")
+
+    def test_a_proof_of_the_method_nep413_for_a_role_with_the_method_ed25519(self) -> None:
+        scenario = self.scenario()
+        record = scenario.event("note", "client", OPENED)
+        proof = scenario.ledger.nep413_proof("client", record["document_hash"])
+        self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof is not valid")
+
+    def test_a_signature_for_a_different_recipient(self) -> None:
+        scenario, record = self.note()
+        proof = self.signed_by_the_client(scenario, osa.nep413_document_bytes(record["document_hash"], "other.example"))
+        self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof is not valid")
+
+    def test_a_signature_with_a_different_nonce(self) -> None:
+        scenario, record = self.note()
+        signed = osa.nep413_signed_bytes("osa:document:" + record["document_hash"], bytes(32), "registry.example")
+        self.assertFails(self.with_proof(scenario, record, self.signed_by_the_client(scenario, signed)), "record 2: the client proof is not valid")
+
+    def test_a_signature_with_a_different_message(self) -> None:
+        for start in ("", "osa:registration:", "osa:attestation:", "OSA:DOCUMENT:", "osa:document: "):
+            with self.subTest(start=start):
+                scenario, record = self.note()
+                doc_hash = record["document_hash"]
+                signed = osa.nep413_signed_bytes(start + doc_hash, bytes.fromhex(doc_hash), "registry.example")
+                self.assertFails(self.with_proof(scenario, record, self.signed_by_the_client(scenario, signed)), "record 2: the client proof is not valid")
+
+    def test_a_signature_of_the_payload_and_not_of_its_hash(self) -> None:
+        scenario, record = self.note()
+        doc_hash = record["document_hash"]
+        payload = osa.borsh_string("osa:document:" + doc_hash) + bytes.fromhex(doc_hash) + osa.borsh_string("registry.example") + b"\x00"
+        proof = self.signed_by_the_client(scenario, osa.NEP413_TAG.to_bytes(4, "little") + payload)
+        self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof is not valid")
+
+    def test_a_signature_of_another_key(self) -> None:
+        scenario, record = self.note()
+        proof = scenario.ledger.nep413_proof("provider", record["document_hash"])
+        self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof is not valid")
+
+    def test_the_proof_of_a_different_document(self) -> None:
+        scenario, first = self.note()
+        second = scenario.event("note", "client", "2027-01-11T08:07:00Z")
+        self.with_proof(scenario, second, copy.deepcopy(first["signatures"][0]["proof"]))
+        self.assertFails(scenario, "record 3: the client proof is not valid")
+
+    def test_a_callback_url_that_is_not_the_one_that_the_wallet_signed(self) -> None:
+        changes = {
+            "one more": (None, self.CALLBACK),
+            "none": (self.CALLBACK, None),
+            "different": (self.CALLBACK, self.CALLBACK + "/"),
+        }
+        for name, (signed_url, url_in_the_proof) in changes.items():
+            with self.subTest(change=name):
+                scenario, record = self.note()
+                proof = scenario.ledger.nep413_proof("client", record["document_hash"], signed_url)
+                proof.pop("callback_url", None)
+                if url_in_the_proof is not None:
+                    proof["callback_url"] = url_in_the_proof
+                self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof is not valid")
+
+    def test_a_callback_url_with_no_character(self) -> None:
+        scenario, record = self.note()
+        proof = {**scenario.ledger.nep413_proof("client", record["document_hash"]), "callback_url": ""}
+        self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof: callback_url:")
+
+    def test_a_proof_with_one_more_member(self) -> None:
+        scenario, record = self.note()
+        proof = {**scenario.ledger.nep413_proof("client", record["document_hash"]), "nonce": record["document_hash"]}
+        self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof: $: Additional properties are not allowed")
+
+    def test_a_proof_with_no_signature(self) -> None:
+        scenario, record = self.note()
+        self.assertFails(self.with_proof(scenario, record, {"callback_url": self.CALLBACK}), "record 2: the client proof: $: 'signature' is a required property")
+
+    def test_a_role_that_cannot_have_the_method(self) -> None:
+        def arbiter(terms: dict, ledger: build.Ledger) -> None:
+            with_dispute(terms, ledger)
+            terms["dispute"]["arbiter"]["method"] = "nep413"
+
+        def registry(terms: dict, ledger: build.Ledger) -> None:
+            terms["registry"]["method"] = "nep413"
+
+        self.assertFails(self.scenario(arbiter), "record 1: dispute/arbiter/method")
+        self.assertFails(self.scenario(registry), "record 1: registry/method")
+        scenario = self.scenario(attester_method_of("client", "nep413"), attesters={"client": "sso"})
+        self.assertFails(scenario, "record 1: parties/client/attester/method")
+
+    def test_a_weak_key(self) -> None:
+        key = key_text(encode_point(small_order_points()[8][0]))
+
+        def change(terms: dict, ledger: build.Ledger) -> None:
+            terms["parties"]["client"]["key"] = key
+
+        self.assertFails(self.scenario(change, nep413_roles=("client",)), "record 1: parties.client.key: the public key is a point of small order")
+
+    def test_a_role_with_no_key(self) -> None:
+        def change(terms: dict, ledger: build.Ledger) -> None:
+            del terms["parties"]["client"]["key"]
+
+        self.assertFails(self.scenario(change, nep413_roles=("client",)), "record 1: parties/client: 'key' is a required property")
+
+    def test_a_role_with_one_more_member(self) -> None:
+        def change(terms: dict, ledger: build.Ledger) -> None:
+            terms["parties"]["client"]["account"] = "alice.near"
+
+        self.assertFails(self.scenario(change, nep413_roles=("client",)), "record 1: parties/client: 'account' is not one of")
+
+    def test_a_changed_method_of_the_same_key(self) -> None:
+        scenario = self.scenario()
+        parties = copy.deepcopy(scenario.terms["document"]["parties"])
+        parties["client"]["method"] = "nep413"
+        document = copy.deepcopy(scenario.terms["document"])
+        document.update({"version": 2, "previous_hash": scenario.terms["document_hash"], "offer_expires_at": "2027-01-12T08:00:00Z"})
+        document.update({"effective_at": "2027-01-14T08:00:00Z", "parties": parties})
+        scenario.ledger.register(document, "2027-01-12T08:00:00Z")
+        self.assertFails(scenario, "parties must be the same in every version")
 
 
 class Terms(Case):
@@ -2027,6 +2250,61 @@ class Schema(unittest.TestCase):
             {"signature": proof["signature"], "signature_scheme": "nep413"},
         ):
             self.assertRefused(bad, "ed25519_proof")
+
+    def test_the_object_of_a_role_with_the_method_nep413(self) -> None:
+        def terms(*path: str, **members) -> dict:
+            document = self.terms()
+            with_dispute(document, build.Ledger(AGREEMENT))
+            holder = document
+            for name in path:
+                holder = holder[name]
+            holder.update(method="nep413", **members)
+            return document
+
+        for path in (("parties", "client"), ("parties", "provider")):
+            verify.validate(terms(*path), "terms")
+            verify.validate(terms(*path, id="alice.near"), "terms")
+            for change in (
+                lambda h: h.pop("key"),
+                lambda h: h.update(key="ed25519:" + h["key"]),
+                lambda h: h.update(key=h["key"] + "\n"),
+                lambda h: h.update(public_key=h["key"]),
+                lambda h: h.update(account="alice.near"),
+                lambda h: h.update(attester={"id": "sso.example", "method": "ed25519", "key": h["key"]}),
+            ):
+                document = terms(*path)
+                change(document[path[0]][path[1]])
+                self.assertRefused(document, "terms")
+        self.assertRefused(terms("dispute", "arbiter"), "terms")
+        self.assertRefused(terms("registry"), "terms")
+        with_an_attester = self.terms()
+        attester = {"id": "sso.example", "method": "nep413", "key": with_an_attester["registry"]["key"]}
+        with_an_attester["parties"]["client"] = {"id": "alice", "method": "attested", "attester": attester}
+        self.assertRefused(with_an_attester, "terms")
+        attester["method"] = "ed25519"
+        verify.validate(with_an_attester, "terms")
+
+    def test_a_proof_of_the_method_nep413(self) -> None:
+        _, output = build.nep413_client()
+        proof = output["records"][0]["signatures"][0]["proof"]
+        in_base64 = base64.b64encode(osa.b58decode(proof["signature"])).decode()
+        verify.validate(proof, "nep413_proof")
+        verify.validate({**proof, "callback_url": "https://registry.example/signed"}, "nep413_proof")
+        for bad in (
+            {},
+            {"callback_url": "https://registry.example/signed"},
+            {"signature": "ed25519:" + proof["signature"]},
+            {"signature": in_base64},
+            {"signature": proof["signature"] + "\n"},
+            {"signature": proof["signature"][:63]},
+            {**proof, "callback_url": ""},
+            {**proof, "callback_url": ["https://registry.example/signed"]},
+            {**proof, "nonce": "ab" * 32},
+            {**proof, "recipient": "registry.example"},
+            {**proof, "public_key": "ed25519:" + output["records"][0]["document"]["parties"]["client"]["key"]},
+            {**proof, "account_id": "alice.near"},
+        ):
+            self.assertRefused(bad, "nep413_proof")
 
     def test_manifest_file_names(self) -> None:
         def manifest(name: str) -> dict:

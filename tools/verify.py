@@ -6,8 +6,8 @@ registry does, and stops at the first record that the specification refuses. The
 must be in the order of the chain of registrations: the registration of each record names the
 registration of the record before it.
 
-It knows the methods `ed25519` and `attested`. It refuses Terms that name a method of a layer,
-because it cannot check a proof of such a method.
+It knows the methods `ed25519`, `attested` and `nep413`. It refuses Terms that name a method of a
+layer, because it cannot check a proof of such a method.
 
 It does not check these things:
 - that a `scheduled_at` is an occurrence of the `schedule_rrule` of its service;
@@ -118,31 +118,43 @@ class Method:
 
     `check_holder` gets the object of a role, or of an attester, in Terms. It raises ValueError when
     the object breaks a rule of the method. `proof_is_valid` gets that object, a proof, the purpose
-    of the proof (`document`, `registration` or `attestation`) and the hash in hex.
+    of the proof (`document`, `registration` or `attestation`), the hash in hex, and the Terms
+    that have the object.
 
     The method `attested` is not such a method: its check is the check of the proof of the attester
     (`Agreement.proof_is_valid`).
     """
 
     check_holder: Callable[[dict], None]
-    proof_is_valid: Callable[[dict, dict, str, str], bool]
+    proof_is_valid: Callable[[dict, dict, str, str, dict], bool]
 
 
-def ed25519_holder(holder: dict) -> None:
-    """The key rule of the method `ed25519` (methods/ed25519.md) for the key of a role."""
+def check_key(holder: dict) -> None:
+    """The key rule (methods/ed25519.md) for the key of a role. The methods `ed25519` and `nep413` have this rule."""
     try:
         osa.check_public_key(holder["key"])
     except ValueError as error:
         raise ValueError(f"key: {error}") from None
 
 
-def ed25519_proof_is_valid(holder: dict, proof: dict, purpose: str, hex_hash: str) -> bool:
+def ed25519_proof_is_valid(holder: dict, proof: dict, purpose: str, hex_hash: str, terms: dict) -> bool:
     """The check of the method `ed25519` (methods/ed25519.md): the members of the proof, then the signature of the marker and the hash."""
     validate(proof, "ed25519_proof")
     return osa.signature_is_valid(holder["key"], proof["signature"], osa.signed_message(osa.MARKERS[purpose], hex_hash))
 
 
-ED25519 = Method(ed25519_holder, ed25519_proof_is_valid)
+def nep413_proof_is_valid(holder: dict, proof: dict, purpose: str, hex_hash: str, terms: dict) -> bool:
+    """The check of the method `nep413` (methods/nep413.md): the members of the proof, then the signature of the bytes of NEP-413.
+
+    The schema lets only the client and the provider have this method, so the purpose is `document`.
+    """
+    validate(proof, "nep413_proof")
+    signed = osa.nep413_document_bytes(hex_hash, terms["registry"]["id"], proof.get("callback_url"))
+    return osa.signature_is_valid(holder["key"], proof["signature"], signed)
+
+
+ED25519 = Method(check_key, ed25519_proof_is_valid)
+NEP413 = Method(check_key, nep413_proof_is_valid)
 
 
 def role_holder(role: str, terms: dict) -> dict:
@@ -219,7 +231,7 @@ class Agreement:
     """The state of one agreement, computed from its records in the order of registration."""
 
     def __init__(self, methods: dict[str, Method] | None = None) -> None:
-        self.methods = {"ed25519": ED25519, **(methods or {})}
+        self.methods = {"ed25519": ED25519, "nep413": NEP413, **(methods or {})}
         self.agreement_id = None
         self.versions: list[Version] = []
         self.documents: dict[str, dict] = {}
@@ -357,22 +369,22 @@ class Agreement:
     def check_proof(self, name: str, role: str, terms: dict, proof: dict, purpose: str, hex_hash: str) -> None:
         """Check one proof of a role by the method of that role in the Terms. `name` is the name of the proof in a message."""
         try:
-            valid = self.proof_is_valid(role, role_holder(role, terms), proof, purpose, hex_hash)
+            valid = self.proof_is_valid(role, role_holder(role, terms), proof, purpose, hex_hash, terms)
         except Failure as failure:
             raise Failure(f"the {name} proof: {failure}") from None
         require(valid, f"the {name} proof is not valid")
 
-    def proof_is_valid(self, role: str, holder: dict, proof: dict, purpose: str, hex_hash: str) -> bool:
+    def proof_is_valid(self, role: str, holder: dict, proof: dict, purpose: str, hex_hash: str, terms: dict) -> bool:
         """Check a proof by the method of its holder.
 
         With the method `attested`, the proof has the proof of the attester for the attestation
         hash (methods/attested.md). The schema lets only a role that signs documents have that method.
         """
         if holder["method"] != "attested":
-            return self.methods[holder["method"]].proof_is_valid(holder, proof, purpose, hex_hash)
+            return self.methods[holder["method"]].proof_is_valid(holder, proof, purpose, hex_hash, terms)
         validate(proof, "attested_proof")
         attestation_hash = osa.attestation_hash(hex_hash, proof["evidence_hash"], role)
-        return self.proof_is_valid(role, holder["attester"], proof["attester_proof"], "attestation", attestation_hash)
+        return self.proof_is_valid(role, holder["attester"], proof["attester_proof"], "attestation", attestation_hash, terms)
 
     def check_holder(self, name: str, holder: dict) -> None:
         """Check the object of a role, or of an attester, by the rules of its method."""

@@ -39,16 +39,16 @@
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
     "method": {
-      "description": "The name of a method. A name with no / is a name of this specification, and this version has two such names, ed25519 and attested. The name of a method of a layer has a /.",
+      "description": "The name of a method. A name with no / is a name of this specification, and this version has three such names: ed25519, attested and nep413. The name of a method of a layer has a /.",
       "type": "string",
       "maxLength": 64,
       "anyOf": [
-        { "enum": ["ed25519", "attested"] },
+        { "enum": ["ed25519", "attested", "nep413"] },
         { "pattern": "^[a-z0-9][a-z0-9._-]*/[a-z0-9._/-]+$" }
       ]
     },
     "ed25519_key": {
-      "description": "The key of a role in the method ed25519: the 32 bytes of an Ed25519 public key in base58. The schema cannot check the key rule of the method (methods/ed25519.md): the bytes decode to a point of the curve, and the point does not have small order.",
+      "description": "The key of a role in the methods ed25519 and nep413: the 32 bytes of an Ed25519 public key in base58. The schema cannot check the key rule of the method (methods/ed25519.md): the bytes decode to a point of the curve, and the point does not have small order.",
       "type": "string",
       "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"
     },
@@ -92,8 +92,18 @@
       "type": "object",
       "additionalProperties": { "$ref": "#/$defs/value" }
     },
+    "nep413_proof": {
+      "description": "A proof of the method nep413: the 64 bytes of an Ed25519 signature in base58, and the callbackUrl of the payload when the wallet signed one.",
+      "type": "object",
+      "properties": {
+        "signature": { "type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{64,88}$" },
+        "callback_url": { "type": "string", "minLength": 1 }
+      },
+      "required": ["signature"],
+      "additionalProperties": false
+    },
     "party": {
-      "description": "The object of a role in Terms: a party, the arbiter or the registry. The method defines the other members. With the method ed25519, the object has the member key and no other member. With the method attested, the object has the member attester and no other member.",
+      "description": "The object of a role in Terms: a party, the arbiter or the registry. The method defines the other members. With the method ed25519 or nep413, the object has the member key and no other member. With the method attested, the object has the member attester and no other member.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1 },
@@ -104,7 +114,7 @@
       "allOf": [
         {
           "if": {
-            "properties": { "method": { "const": "ed25519" } },
+            "properties": { "method": { "enum": ["ed25519", "nep413"] } },
             "required": ["method"]
           },
           "then": {
@@ -119,17 +129,22 @@
             "required": ["method"]
           },
           "then": {
-            "properties": { "attester": { "$ref": "#/$defs/unattested_party" } },
+            "properties": { "attester": { "$ref": "#/$defs/registry_or_attester" } },
             "required": ["attester"],
             "propertyNames": { "enum": ["id", "method", "attester"] }
           }
         }
       ]
     },
-    "unattested_party": {
-      "description": "The object of the registry or of an attester: the object of a role, with a method that is not attested. The method attested has only the purpose document.",
+    "arbiter": {
+      "description": "The object of the arbiter: the object of a role, with a method that the arbiter can have. Only the client and the provider can have the method nep413.",
       "allOf": [{ "$ref": "#/$defs/party" }],
-      "properties": { "method": { "not": { "const": "attested" } } }
+      "properties": { "method": { "not": { "const": "nep413" } } }
+    },
+    "registry_or_attester": {
+      "description": "The object of the registry or of an attester: the object of a role, with a method that the registry and an attester can have. The methods attested and nep413 have only the purpose document.",
+      "allOf": [{ "$ref": "#/$defs/party" }],
+      "properties": { "method": { "not": { "enum": ["attested", "nep413"] } } }
     },
     "limits": {
       "type": "object",
@@ -245,7 +260,7 @@
         "dispute": {
           "type": "object",
           "properties": {
-            "arbiter": { "$ref": "#/$defs/party" },
+            "arbiter": { "$ref": "#/$defs/arbiter" },
             "rules_hash": { "$ref": "#/$defs/hash" },
             "response_period": { "$ref": "#/$defs/period" },
             "decision_period": { "$ref": "#/$defs/period" },
@@ -254,7 +269,7 @@
           "required": ["arbiter", "response_period", "decision_period", "on_no_decision"],
           "additionalProperties": false
         },
-        "registry": { "$ref": "#/$defs/unattested_party" },
+        "registry": { "$ref": "#/$defs/registry_or_attester" },
         "extensions": { "$ref": "#/$defs/extensions" }
       },
       "required": [
