@@ -20,6 +20,8 @@ An agreement is a set of documents of three types. No document changes after it 
 
 A fourth role, the **registry**, checks each document, records the time, links the record to the record before it and signs that. The records of an agreement thus make one chain. Deadlines count from the time of the registry, not from the clock of a party. When a deadline passes with no answer, the registry registers its own record, so that silence is also a document.
 
+A party signs with a key of its own. A party that has no key, for example a person who signs in to a product with a password, has an **attester**: a third party that states in each record that the party approved the document.
+
 One job with no dispute takes four documents:
 
 ```mermaid
@@ -49,6 +51,7 @@ OSA does not move money, hold money, find a provider or store the work. A produc
 | [`docs/flows.md`](docs/flows.md) | Four flows with sequence diagrams: one job, a weekly job, a disputed job, pay per request. |
 | [`examples/single-job`](examples/single-job) | The records of one job that the client accepts, with real hashes and Ed25519 signatures made from test keys. |
 | [`examples/silent-acceptance`](examples/silent-acceptance) | The records of the same job when the client does not answer: the registry registers a `silence` record. |
+| [`examples/attested-client`](examples/attested-client) | The records of the same job when the client has no key: the registry is its attester. |
 | [`tools`](tools) | A script that builds the examples, a script that checks them, and the tests of that script. |
 
 ## A first look at the Terms
@@ -102,8 +105,9 @@ The first script reads the records of each example in the order of the file, whi
 The script checks these things:
 
 - the JSON profile: no member written two times, no fraction, no `null`, and each document, record and manifest against the schema;
-- every hash, every proof of the method `ed25519`, which is a signature with its marker (`osa:document:` or `osa:registration:`), and the signers of each document type;
-- the object of each of the four roles in Terms: the method is `ed25519`, and the key follows the key rule of section 3.2.2, so it is a point of the curve, and the point does not have small order;
+- every hash, every proof of the methods `ed25519` and `attested`, each signature with its marker (`osa:document:`, `osa:registration:` or `osa:attestation:`), and the signers of each document type;
+- the object of each role in Terms, and of each attester: the method is `ed25519` or `attested`, the registry and an attester do not have the method `attested`, and each key follows the key rule of section 3.2.2, so it is a point of the curve, and the point does not have small order;
+- the evidence of the proofs of the method `attested`, when the file has it: its hash, and the document, the role and the `id` that it names;
 - the registration: the first record names no record, each later record names the registration of the record before it in `previous_hash`, the `hash` of each registration is the value that the script computes again from the document hash, the hash of the list `signatures`, the time and `previous_hash`, the times do not go back, and the proof of the registry covers `osa:registration:` and the registration hash;
 - the Terms versions: the chain of `previous_hash`, the members that cannot change, the times in sections 5.1 and 5.9;
 - each Charge: its `open` event, its `terms_hash`, the amount, and the limits of its service and of the agreement (`charge_cap`, `period_caps`, `total_cap`) with the counted amounts of section 8.2;
@@ -117,7 +121,8 @@ The script does not check these things:
 - that a `scheduled_at` is an occurrence of the `schedule_rrule`. The script has no library for recurrence rules. It checks only that the moment is in the term of the agreement and not after the registration of the `open` event.
 - that a `late` record exists for a scheduled unit that never gets an `open` event. The script cannot list the scheduled units. It does check such a record when the record is there, and it does ask for the record when an `open` event for the unit comes at or after the delivery deadline.
 - an Event about a statement in mode `statement`. An `accept`, a `contest` or a `silence` for a statement fails with the words "cannot check", because the specification does not say how an Event names a statement (open issue 5).
-- a proof of a method of a layer. The script knows only the method `ed25519`, and it refuses Terms that name a different method.
+- a proof of a method of a layer. The script knows only the methods `ed25519` and `attested`, and it refuses Terms that name a different method.
+- the duties of an attester in section 3.2.3. No check of the records finds a proof that an attester made with no approval of the holder of the role.
 - the other points that section 12 of the specification leaves open.
 
 The script uses the time zone database of the computer. It is a check of the examples and of the text. It is not a registry, and a pass does not make a set of records safe for real money.

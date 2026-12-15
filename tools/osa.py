@@ -12,8 +12,9 @@ B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 # The marker at the start of a signed message of the method `ed25519` (section 3.2.2). It is not written in a record.
 DOCUMENT_MARKER = b"osa:document:"
 REGISTRATION_MARKER = b"osa:registration:"
+ATTESTATION_MARKER = b"osa:attestation:"
 # The marker for each purpose of a proof (section 3.2.1).
-MARKERS = {"document": DOCUMENT_MARKER, "registration": REGISTRATION_MARKER}
+MARKERS = {"document": DOCUMENT_MARKER, "registration": REGISTRATION_MARKER, "attestation": ATTESTATION_MARKER}
 MAX_INTEGER = 2**53 - 1
 
 # The curve of Ed25519 (RFC 8032, section 5.1): -x^2 + y^2 = 1 + d x^2 y^2 over the integers modulo the prime.
@@ -90,6 +91,11 @@ def registration_hash(doc_hash: str, signatures: list, registered_at: str, previ
     if previous_hash is not None:
         members["previous_hash"] = previous_hash
     return document_hash(members)
+
+
+def attestation_hash(doc_hash: str, evidence_hash: str, role: str) -> str:
+    """The hash that the attester of a role signs, in the method `attested` (section 3.2.3)."""
+    return document_hash({"document_hash": doc_hash, "evidence_hash": evidence_hash, "role": role})
 
 
 def public_key_bytes(public_key: str) -> bytes:

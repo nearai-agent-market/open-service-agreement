@@ -6,8 +6,8 @@ registry does, and stops at the first record that the specification refuses. The
 must be in the order of the chain of registrations: the registration of each record names the
 registration of the record before it.
 
-It knows only the method `ed25519`. It refuses Terms that name a method of a layer, because it
-cannot check a proof of such a method.
+It knows the methods `ed25519` and `attested`. It refuses Terms that name a method of a layer,
+because it cannot check a proof of such a method.
 
 It does not check these things:
 - that a `scheduled_at` is an occurrence of the `schedule_rrule` of its service;
@@ -30,7 +30,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SIGNERS = {"terms": ["client", "provider"], "charge": ["provider"]}
 REGISTRY_KINDS = ("silence", "no_decision", "late", "dormant")
 LIVE_STATES = ("pending", "accepted", "contested", "decided")
-MOMENT_MEMBERS = ("offer_expires_at", "effective_at", "starts_at", "ends_at", "scheduled_at", "issued_at", "registered_at")
+MOMENT_MEMBERS = ("offer_expires_at", "effective_at", "starts_at", "ends_at", "scheduled_at", "issued_at", "registered_at", "approved_at")
 BAD_INPUT = (ValueError, KeyError, TypeError, OverflowError, RecursionError)
 
 
@@ -114,11 +114,14 @@ def rate_of(terms: dict, service: str) -> dict:
 
 @dataclasses.dataclass(frozen=True)
 class Method:
-    """The checks of one method (section 3.2.1).
+    """The checks of one method that has a proof of its own (section 3.2.1).
 
-    `check_holder` gets the object of a role in Terms. It raises ValueError when the object breaks a
-    rule of the method. `proof_is_valid` gets that object, a proof, the purpose of the proof
-    (`document` or `registration`) and the hash in hex.
+    `check_holder` gets the object of a role, or of an attester, in Terms. It raises ValueError when
+    the object breaks a rule of the method. `proof_is_valid` gets that object, a proof, the purpose
+    of the proof (`document`, `registration` or `attestation`) and the hash in hex.
+
+    The method `attested` is not such a method: its check is the check of the proof of the attester
+    (`Agreement.proof_is_valid`).
     """
 
     check_holder: Callable[[dict], None]
@@ -353,12 +356,35 @@ class Agreement:
 
     def check_proof(self, name: str, role: str, terms: dict, proof: dict, purpose: str, hex_hash: str) -> None:
         """Check one proof of a role by the method of that role in the Terms. `name` is the name of the proof in a message."""
-        holder = role_holder(role, terms)
         try:
-            valid = self.methods[holder["method"]].proof_is_valid(holder, proof, purpose, hex_hash)
+            valid = self.proof_is_valid(role, role_holder(role, terms), proof, purpose, hex_hash)
         except Failure as failure:
             raise Failure(f"the {name} proof: {failure}") from None
         require(valid, f"the {name} proof is not valid")
+
+    def proof_is_valid(self, role: str, holder: dict, proof: dict, purpose: str, hex_hash: str) -> bool:
+        """Check a proof by the method of its holder.
+
+        With the method `attested`, the proof has the proof of the attester for the attestation
+        hash (section 3.2.3). The schema lets only a role that signs documents have that method.
+        """
+        if holder["method"] != "attested":
+            return self.methods[holder["method"]].proof_is_valid(holder, proof, purpose, hex_hash)
+        validate(proof, "attested_proof")
+        attestation_hash = osa.attestation_hash(hex_hash, proof["evidence_hash"], role)
+        return self.proof_is_valid(role, holder["attester"], proof["attester_proof"], "attestation", attestation_hash)
+
+    def check_holder(self, name: str, holder: dict) -> None:
+        """Check the object of a role, or of an attester, by the rules of its method."""
+        if holder["method"] == "attested":
+            self.check_holder(f"{name}.attester", holder["attester"])
+            return
+        method = self.methods.get(holder["method"])
+        require(method is not None, f"{name}.method: the script cannot check the method {holder['method']}")
+        try:
+            method.check_holder(holder)
+        except ValueError as error:
+            raise Failure(f"{name}.{error}") from None
 
     # Terms
 
@@ -379,12 +405,7 @@ class Agreement:
         if "dispute" in document:
             holders["dispute.arbiter"] = document["dispute"]["arbiter"]
         for name, holder in holders.items():
-            method = self.methods.get(holder["method"])
-            require(method is not None, f"{name}.method: the script cannot check the method {holder['method']}")
-            try:
-                method.check_holder(holder)
-            except ValueError as error:
-                raise Failure(f"{name}.{error}") from None
+            self.check_holder(name, holder)
         try:
             zoneinfo.ZoneInfo(document["term"]["timezone"])
         except (zoneinfo.ZoneInfoNotFoundError, ValueError):
@@ -663,11 +684,32 @@ def check_manifests(folder: pathlib.Path, data: dict) -> None:
             require(osa.sha256_hex(content) == entry["hash"], f"file {name}: the hash does not match")
 
 
+def check_evidence(agreement: Agreement, data: dict) -> None:
+    """The evidence of the proofs of the method `attested` (section 3.2.3). A file can have it, and no rule asks for it."""
+    named: dict[str, list[tuple]] = {}
+    for record in data["records"]:
+        document = record["document"]
+        terms = document if document["type"] == "terms" else agreement.version_by_hash(document["terms_hash"]).document
+        for item in record["signatures"]:
+            holder = role_holder(item["role"], terms)
+            if holder["method"] == "attested":
+                named.setdefault(item["proof"]["evidence_hash"], []).append((record["document_hash"], item["role"], holder["id"]))
+    for evidence_hash, evidence in data.get("evidence", {}).items():
+        short = evidence_hash[:8]
+        validate(evidence, "evidence")
+        check_moments(evidence)
+        require(osa.document_hash(evidence) == evidence_hash, f"evidence {short}: the hash does not match")
+        require(evidence_hash in named, f"evidence {short}: no proof names it")
+        members = (evidence["document_hash"], evidence["role"], evidence["id"])
+        require(all(members == proof for proof in named[evidence_hash]), f"evidence {short}: document_hash, role and id must be those of the record")
+
+
 def check_folder(folder: pathlib.Path, methods: dict[str, Method] | None = None) -> int:
     """Check the records of one folder. `methods` gives the methods of layers that the caller can check, by name."""
     data = load_json(folder / "records.json")
     shape = isinstance(data, dict) and isinstance(data.get("records"), list) and isinstance(data.get("manifests"), dict)
     require(shape, "records.json must have a list `records` and an object `manifests`")
+    require(isinstance(data.get("evidence", {}), dict), "`evidence` in records.json must be an object")
     agreement = Agreement(methods)
     for index, record in enumerate(data["records"], start=1):
         try:
@@ -677,6 +719,7 @@ def check_folder(folder: pathlib.Path, methods: dict[str, Method] | None = None)
         except BAD_INPUT as error:
             raise Failure(f"record {index}: {type(error).__name__}: {error}") from None
     check_manifests(folder, data)
+    check_evidence(agreement, data)
     return len(data["records"])
 
 

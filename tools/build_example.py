@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build the records of the examples from fixed test keys, so that each build gives the same bytes."""
+import copy
 import hashlib
 import json
 import pathlib
@@ -28,26 +29,65 @@ def file_entry(folder: pathlib.Path, name: str, media_type: str) -> dict:
 
 
 class Ledger:
-    """The records of one agreement. It signs for each role and it registers as the registry does."""
+    """The records of one agreement. It signs for each role and it registers as the registry does.
 
-    def __init__(self, agreement_id: str, seed: str = SEED) -> None:
+    `attesters` gives the roles that have no key. For each such role, it names the key of the
+    attester that makes the proofs of the role.
+    """
+
+    def __init__(self, agreement_id: str, seed: str = SEED, attesters: dict[str, str] | None = None) -> None:
         self.agreement_id = agreement_id
+        self.seed = seed
         self.keys = {role: test_key(role, seed) for role in ROLES}
+        self.attesters = attesters or {}
+        self.holders: dict[str, dict] = {}
         self.records: list[dict] = []
+        self.evidence: dict[str, dict] = {}
 
     def public_key(self, role: str) -> str:
         return osa.public_key_text(self.keys[role])
 
-    def holder(self, role: str, holder_id: str) -> dict:
-        """The object of a role in Terms, with the method `ed25519`."""
-        return {"id": holder_id, "method": "ed25519", "key": self.public_key(role)}
+    def holder(self, name: str, holder_id: str) -> dict:
+        """The object of a role, or of an attester, in Terms.
+
+        A role in `attesters` gets the method `attested`. The object of its attester must exist
+        before. Each other name gets the method `ed25519`.
+        """
+        if name in self.attesters:
+            holder = {"id": holder_id, "method": "attested", "attester": copy.deepcopy(self.holders[self.attesters[name]])}
+        else:
+            holder = {"id": holder_id, "method": "ed25519", "key": self.public_key(name)}
+        self.holders[name] = holder
+        return holder
 
     def header(self, doc_type: str) -> dict:
         return {"spec": "osa", "spec_version": "0.1", "type": doc_type, "agreement_id": self.agreement_id}
 
-    def proof(self, role: str, purpose: str, hex_hash: str) -> dict:
-        """The proof of a role for a hash, by the method `ed25519`. The purpose is `document` or `registration`."""
-        return {"signature": osa.sign(self.keys[role], osa.signed_message(osa.MARKERS[purpose], hex_hash))}
+    def proof(self, name: str, purpose: str, hex_hash: str) -> dict:
+        """The proof of a key for a hash, by the method `ed25519`. The purpose is `document`, `registration` or `attestation`."""
+        return {"signature": osa.sign(self.keys[name], osa.signed_message(osa.MARKERS[purpose], hex_hash))}
+
+    def attested_proof(self, role: str, doc_hash: str, approved_at: str) -> dict:
+        """The proof of a role that has the method `attested`: the attester writes the evidence and signs the attestation hash."""
+        evidence = {
+            "salt": test_salt(f"evidence/{role}/{doc_hash}", self.seed),
+            "document_hash": doc_hash,
+            "role": role,
+            "id": self.holders[role]["id"],
+            "authenticated_by": ["password", "email_code"],
+            "approved_at": approved_at,
+            "extensions": {},
+        }
+        evidence_hash = osa.document_hash(evidence)
+        self.evidence[evidence_hash] = evidence
+        attestation_hash = osa.attestation_hash(doc_hash, evidence_hash, role)
+        return {"evidence_hash": evidence_hash, "attester_proof": self.proof(self.attesters[role], "attestation", attestation_hash)}
+
+    def document_proof(self, role: str, doc_hash: str, approved_at: str) -> dict:
+        """The proof of a role for a document. `approved_at` is for a role that has the method `attested`."""
+        if role in self.attesters:
+            return self.attested_proof(role, doc_hash, approved_at)
+        return self.proof(role, "document", doc_hash)
 
     def registration(self, doc_hash: str, signatures: list, registered_at: str, previous_hash: str | None) -> dict:
         """Register a document that has these proofs. `previous_hash` is None for the first record of the agreement."""
@@ -59,11 +99,18 @@ class Ledger:
         registration["proof"] = self.proof("registry", "registration", registration_hash)
         return registration
 
-    def record(self, document: dict, registered_at: str, previous_hash: str | None, roles: list[str] | None = None) -> dict:
-        """Sign a document and its registration. The record is not added to the ledger."""
+    def record(
+        self, document: dict, registered_at: str, previous_hash: str | None, roles: list[str] | None = None, approved_at: str | None = None
+    ) -> dict:
+        """Sign a document and its registration. The record is not added to the ledger.
+
+        `approved_at` is the time when a role with no key approved the document. The default is
+        `issued_at`, or the registration time for Terms.
+        """
         doc_hash = osa.document_hash(document)
         roles = roles or SIGNERS.get(document["type"]) or [document["issued_by"]]
-        signatures = [{"role": role, "proof": self.proof(role, "document", doc_hash)} for role in roles]
+        approved_at = approved_at or document.get("issued_at", registered_at)
+        signatures = [{"role": role, "proof": self.document_proof(role, doc_hash, approved_at)} for role in roles]
         return {
             "document": document,
             "document_hash": doc_hash,
@@ -75,14 +122,15 @@ class Ledger:
         """The registration hash of the last record, or None when the ledger has no record."""
         return self.records[-1]["registration"]["hash"] if self.records else None
 
-    def register(self, document: dict, registered_at: str, roles: list[str] | None = None) -> dict:
+    def register(self, document: dict, registered_at: str, roles: list[str] | None = None, approved_at: str | None = None) -> dict:
         """Add the record to the end of the chain: its registration names the last registration."""
-        record = self.record(document, registered_at, self.last_hash(), roles)
+        record = self.record(document, registered_at, self.last_hash(), roles, approved_at)
         self.records.append(record)
         return record
 
 
 def audit_terms(ledger: Ledger, brief_hash: str) -> dict:
+    registry = ledger.holder("registry", "registry.example")
     return {
         **ledger.header("terms"),
         "version": 1,
@@ -115,14 +163,14 @@ def audit_terms(ledger: Ledger, brief_hash: str) -> dict:
             "notice_period": {"unit": "day", "count": 1},
             "dormancy_period": {"unit": "day", "count": 7},
         },
-        "registry": ledger.holder("registry", "registry.example"),
+        "registry": registry,
         "extensions": {},
     }
 
 
-def audit_job(folder: pathlib.Path, agreement_id: str, open_id: str, charge_id: str):
-    """The first three records of both examples: the Terms, the `open` event and the Charge."""
-    ledger = Ledger(agreement_id)
+def audit_job(folder: pathlib.Path, agreement_id: str, open_id: str, charge_id: str, attesters: dict[str, str] | None = None):
+    """The first three records of each example: the Terms, the `open` event and the Charge."""
+    ledger = Ledger(agreement_id, attesters=attesters)
     brief = {
         "salt": test_salt("brief"),
         "title": "Site audit of example.com",
@@ -130,7 +178,7 @@ def audit_job(folder: pathlib.Path, agreement_id: str, open_id: str, charge_id: 
         "files": [file_entry(folder, "pages.csv", "text/csv")],
     }
     brief_hash = osa.document_hash(brief)
-    terms = ledger.register(audit_terms(ledger, brief_hash), "2027-01-11T07:50:03Z")
+    terms = ledger.register(audit_terms(ledger, brief_hash), "2027-01-11T07:50:03Z", approved_at="2027-01-11T07:49:40Z")
 
     open_event = ledger.register(
         {
@@ -220,8 +268,34 @@ def silent_acceptance() -> tuple[pathlib.Path, dict]:
     return folder, {"records": ledger.records, "manifests": manifests}
 
 
+def attested_client() -> tuple[pathlib.Path, dict]:
+    """The job of the first example, but the client has no key: the registry is its attester."""
+    folder = EXAMPLES / "attested-client"
+    ledger, terms, charge, manifests = audit_job(
+        folder,
+        "6c2e8a4f-0b1d-4c3e-9a5f-7d8e9f0a1b2c",
+        "1f3a5c7e-9b2d-4f6a-8c0e-2a4c6e8f0b1d",
+        "9d7b5f3a-1c2e-4a6c-8e0f-b2d4f6a8c0e2",
+        {"client": "registry"},
+    )
+    ledger.register(
+        {
+            **ledger.header("event"),
+            "event_id": "4b6d8f0a-2c4e-4a6c-8e1f-3a5c7e9b1d2f",
+            "terms_hash": terms["document_hash"],
+            "kind": "accept",
+            "issued_by": "client",
+            "issued_at": "2027-01-13T07:15:00Z",
+            "charge_hash": charge["document_hash"],
+            "extensions": {},
+        },
+        "2027-01-13T07:15:02Z",
+    )
+    return folder, {"records": ledger.records, "manifests": manifests, "evidence": ledger.evidence}
+
+
 def main() -> None:
-    for build in (single_job, silent_acceptance):
+    for build in (single_job, silent_acceptance, attested_client):
         folder, output = build()
         (folder / "records.json").write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(folder.name)

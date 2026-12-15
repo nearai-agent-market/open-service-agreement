@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/open-service-agreement/spec/main/schema/osa-0.1.schema.json",
   "title": "OSA 0.1 (working draft)",
-  "description": "One OSA document: Terms, a Charge or an Event. The record around a document and the manifest of private content are in $defs.",
+  "description": "One OSA document: Terms, a Charge or an Event. The record around a document, the manifest of private content and the evidence of the method attested are in $defs.",
   "oneOf": [
     { "$ref": "#/$defs/terms" },
     { "$ref": "#/$defs/charge" },
@@ -39,11 +39,11 @@
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
     "method": {
-      "description": "The name of a method. A name with no / is a name of this specification, and this version has one such name, ed25519. The name of a method of a layer has a /.",
+      "description": "The name of a method. A name with no / is a name of this specification, and this version has two such names, ed25519 and attested. The name of a method of a layer has a /.",
       "type": "string",
       "maxLength": 64,
       "anyOf": [
-        { "const": "ed25519" },
+        { "enum": ["ed25519", "attested"] },
         { "pattern": "^[a-z0-9][a-z0-9._-]*/[a-z0-9._/-]+$" }
       ]
     },
@@ -59,6 +59,16 @@
         "signature": { "type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{64,88}$" }
       },
       "required": ["signature"],
+      "additionalProperties": false
+    },
+    "attested_proof": {
+      "description": "A proof of the method attested: the hash of the evidence, and the proof of the attester for the attestation hash. The method of the attester defines the members of attester_proof.",
+      "type": "object",
+      "properties": {
+        "evidence_hash": { "$ref": "#/$defs/hash" },
+        "attester_proof": { "$ref": "#/$defs/proof" }
+      },
+      "required": ["evidence_hash", "attester_proof"],
       "additionalProperties": false
     },
     "proof": {
@@ -83,7 +93,7 @@
       "additionalProperties": { "$ref": "#/$defs/value" }
     },
     "party": {
-      "description": "The object of a role in Terms: a party, the arbiter or the registry. The method defines the other members. With the method ed25519, the object has the member key and no other member.",
+      "description": "The object of a role in Terms: a party, the arbiter or the registry. The method defines the other members. With the method ed25519, the object has the member key and no other member. With the method attested, the object has the member attester and no other member.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1 },
@@ -91,15 +101,35 @@
       },
       "required": ["id", "method"],
       "additionalProperties": { "$ref": "#/$defs/value" },
-      "if": {
-        "properties": { "method": { "const": "ed25519" } },
-        "required": ["method"]
-      },
-      "then": {
-        "properties": { "key": { "$ref": "#/$defs/ed25519_key" } },
-        "required": ["key"],
-        "propertyNames": { "enum": ["id", "method", "key"] }
-      }
+      "allOf": [
+        {
+          "if": {
+            "properties": { "method": { "const": "ed25519" } },
+            "required": ["method"]
+          },
+          "then": {
+            "properties": { "key": { "$ref": "#/$defs/ed25519_key" } },
+            "required": ["key"],
+            "propertyNames": { "enum": ["id", "method", "key"] }
+          }
+        },
+        {
+          "if": {
+            "properties": { "method": { "const": "attested" } },
+            "required": ["method"]
+          },
+          "then": {
+            "properties": { "attester": { "$ref": "#/$defs/unattested_party" } },
+            "required": ["attester"],
+            "propertyNames": { "enum": ["id", "method", "attester"] }
+          }
+        }
+      ]
+    },
+    "unattested_party": {
+      "description": "The object of the registry or of an attester: the object of a role, with a method that is not attested. The method attested has only the purpose document.",
+      "allOf": [{ "$ref": "#/$defs/party" }],
+      "properties": { "method": { "not": { "const": "attested" } } }
     },
     "limits": {
       "type": "object",
@@ -224,7 +254,7 @@
           "required": ["arbiter", "response_period", "decision_period", "on_no_decision"],
           "additionalProperties": false
         },
-        "registry": { "$ref": "#/$defs/party" },
+        "registry": { "$ref": "#/$defs/unattested_party" },
         "extensions": { "$ref": "#/$defs/extensions" }
       },
       "required": [
@@ -556,6 +586,26 @@
           }
         }
       ]
+    },
+    "evidence": {
+      "description": "The evidence of a proof of the method attested: what the attester recorded when the holder of the role approved the document. It is private, and a proof names it by its hash.",
+      "type": "object",
+      "properties": {
+        "salt": { "type": "string", "pattern": "^[0-9a-f]{32,}$" },
+        "document_hash": { "$ref": "#/$defs/hash" },
+        "role": { "enum": ["client", "provider", "arbiter"] },
+        "id": { "type": "string", "minLength": 1 },
+        "authenticated_by": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "approved_at": { "$ref": "#/$defs/moment" },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      },
+      "required": ["salt", "document_hash", "role", "id", "authenticated_by", "approved_at", "extensions"],
+      "additionalProperties": false
     },
     "manifest": {
       "description": "Private content that a document names by its hash: a brief, a delivery or the body of an event.",
