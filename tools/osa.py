@@ -9,10 +9,11 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-KEY_PREFIX = "ed25519:"
-# The marker at the start of a signed message (section 3.2). It is not written in a record.
+# The marker at the start of a signed message of the method `ed25519` (section 3.2.2). It is not written in a record.
 DOCUMENT_MARKER = b"osa:document:"
 REGISTRATION_MARKER = b"osa:registration:"
+# The marker for each purpose of a proof (section 3.2.1).
+MARKERS = {"document": DOCUMENT_MARKER, "registration": REGISTRATION_MARKER}
 MAX_INTEGER = 2**53 - 1
 
 # The curve of Ed25519 (RFC 8032, section 5.1): -x^2 + y^2 = 1 + d x^2 y^2 over the integers modulo the prime.
@@ -78,9 +79,14 @@ def document_hash(document) -> str:
     return sha256_hex(canonical(document))
 
 
-def registration_hash(doc_hash: str, registered_at: str, previous_hash: str | None = None) -> str:
-    """The hash of a registration. The first registration of an agreement has no `previous_hash`."""
-    members = {"document_hash": doc_hash, "registered_at": registered_at}
+def proofs_hash(signatures: list) -> str:
+    """The hash of the proofs of a record: the hash of its list `signatures` (section 3.3)."""
+    return sha256_hex(canonical(signatures))
+
+
+def registration_hash(doc_hash: str, proofs: str, registered_at: str, previous_hash: str | None = None) -> str:
+    """The hash of a registration. `proofs` is the hash of the proofs. The first registration of an agreement has no `previous_hash`."""
+    members = {"document_hash": doc_hash, "proofs_hash": proofs, "registered_at": registered_at}
     if previous_hash is not None:
         members["previous_hash"] = previous_hash
     return document_hash(members)
@@ -88,9 +94,7 @@ def registration_hash(doc_hash: str, registered_at: str, previous_hash: str | No
 
 def public_key_bytes(public_key: str) -> bytes:
     """Return the 32 bytes of a public key, or raise ValueError when the text is not such a key."""
-    if not public_key.startswith(KEY_PREFIX):
-        raise ValueError("a public key starts with ed25519:")
-    data = b58decode(public_key.removeprefix(KEY_PREFIX))
+    data = b58decode(public_key)
     if len(data) != 32:
         raise ValueError("an Ed25519 public key is 32 bytes long")
     return data
@@ -136,7 +140,7 @@ def multiply_point(point: Point, times: int) -> Point:
 
 
 def check_public_key(public_key: str) -> None:
-    """Raise ValueError when the key breaks the key rule of section 3.2."""
+    """Raise ValueError when the key breaks the key rule of section 3.2.2."""
     point = decode_point(public_key_bytes(public_key))
     if point is None:
         raise ValueError("the public key does not decode to a point of the curve")
@@ -146,16 +150,16 @@ def check_public_key(public_key: str) -> None:
 
 def public_key_text(private_key: Ed25519PrivateKey) -> str:
     raw = private_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-    return KEY_PREFIX + b58encode(raw)
+    return b58encode(raw)
 
 
 def signed_message(marker: bytes, hex_hash: str) -> bytes:
-    """The bytes that a signature of the OSA scheme covers: the marker, then the 32 bytes of the hash."""
+    """The bytes that a signature of the method `ed25519` covers: the marker, then the 32 bytes of the hash."""
     return marker + bytes.fromhex(hex_hash)
 
 
 def sign(private_key: Ed25519PrivateKey, message: bytes) -> str:
-    return KEY_PREFIX + b58encode(private_key.sign(message))
+    return b58encode(private_key.sign(message))
 
 
 def sign_document(private_key: Ed25519PrivateKey, doc_hash: str) -> str:
@@ -170,9 +174,7 @@ def sign_registration(private_key: Ed25519PrivateKey, hex_hash: str) -> str:
 
 def signature_is_valid(public_key: str, signature: str, message: bytes) -> bool:
     key = Ed25519PublicKey.from_public_bytes(public_key_bytes(public_key))
-    if not signature.startswith(KEY_PREFIX):
-        return False
-    signature_bytes = b58decode(signature.removeprefix(KEY_PREFIX))
+    signature_bytes = b58decode(signature)
     if len(signature_bytes) != 64:
         return False
     try:

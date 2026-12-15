@@ -38,21 +38,34 @@
       "type": "string",
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
-    "public_key": {
-      "description": "Ed25519 public key: the prefix and 32 bytes in base58. The schema cannot check the key rule of section 3.2: the bytes decode to a point of the curve, and the point does not have small order.",
+    "method": {
+      "description": "The name of a method. A name with no / is a name of this specification, and this version has one such name, ed25519. The name of a method of a layer has a /.",
       "type": "string",
-      "pattern": "^ed25519:[1-9A-HJ-NP-Za-km-z]{32,44}$"
+      "maxLength": 64,
+      "anyOf": [
+        { "const": "ed25519" },
+        { "pattern": "^[a-z0-9][a-z0-9._-]*/[a-z0-9._/-]+$" }
+      ]
     },
-    "signature": {
-      "description": "Ed25519 signature: the prefix and 64 bytes in base58.",
+    "ed25519_key": {
+      "description": "The key of a role in the method ed25519: the 32 bytes of an Ed25519 public key in base58. The schema cannot check the key rule of section 3.2.2: the bytes decode to a point of the curve, and the point does not have small order.",
       "type": "string",
-      "pattern": "^ed25519:[1-9A-HJ-NP-Za-km-z]{64,88}$"
+      "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"
     },
-    "signature_scheme": {
-      "description": "The name of a signature scheme that a layer describes. The OSA scheme has no name, and a name that starts with osa is reserved.",
-      "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
-      "not": { "pattern": "^osa" }
+    "ed25519_proof": {
+      "description": "A proof of the method ed25519: the 64 bytes of an Ed25519 signature in base58.",
+      "type": "object",
+      "properties": {
+        "signature": { "type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{64,88}$" }
+      },
+      "required": ["signature"],
+      "additionalProperties": false
+    },
+    "proof": {
+      "description": "A proof of a role. The method of the role defines its members. The method is in Terms, so the schema of a record cannot check the members. Each value follows the JSON profile.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/value" }
     },
     "value": {
       "description": "A value of the JSON profile: no null, no fraction, integers from 0 to 2^53 - 1.",
@@ -70,20 +83,23 @@
       "additionalProperties": { "$ref": "#/$defs/value" }
     },
     "party": {
-      "description": "An object of Terms that has a key: a party, the arbiter or the registry. signature_schemes gives the schemes of layers that are permitted for the key. The OSA scheme is always permitted and is not in the list.",
+      "description": "The object of a role in Terms: a party, the arbiter or the registry. The method defines the other members. With the method ed25519, the object has the member key and no other member.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1 },
-        "public_key": { "$ref": "#/$defs/public_key" },
-        "signature_schemes": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": { "$ref": "#/$defs/signature_scheme" }
-        }
+        "method": { "$ref": "#/$defs/method" }
       },
-      "required": ["id", "public_key"],
-      "additionalProperties": false
+      "required": ["id", "method"],
+      "additionalProperties": { "$ref": "#/$defs/value" },
+      "if": {
+        "properties": { "method": { "const": "ed25519" } },
+        "required": ["method"]
+      },
+      "then": {
+        "properties": { "key": { "$ref": "#/$defs/ed25519_key" } },
+        "required": ["key"],
+        "propertyNames": { "enum": ["id", "method", "key"] }
+      }
     },
     "limits": {
       "type": "object",
@@ -449,7 +465,7 @@
       ]
     },
     "record": {
-      "description": "A document with its hash, the signatures of its authors and the registration by the registry. In the OSA scheme, a signature covers a marker and a hash, and the marker is not written in the record. signature_scheme is absent for the OSA scheme. No hash includes signature_scheme.",
+      "description": "A document with its hash, the proofs of the roles that sign it and the registration by the registry. A record does not name a method: the method of a role is in Terms. The registration hash covers the hash of the list signatures.",
       "type": "object",
       "properties": {
         "document": {
@@ -467,24 +483,22 @@
             "type": "object",
             "properties": {
               "role": { "enum": ["client", "provider", "arbiter", "registry"] },
-              "signature": { "$ref": "#/$defs/signature" },
-              "signature_scheme": { "$ref": "#/$defs/signature_scheme" }
+              "proof": { "$ref": "#/$defs/proof" }
             },
-            "required": ["role", "signature"],
+            "required": ["role", "proof"],
             "additionalProperties": false
           }
         },
         "registration": {
-          "description": "The mark of the registry: the hash of the registration, the hash of the registration before it in the agreement, the time and the signature. The first registration of an agreement has no previous_hash.",
+          "description": "The mark of the registry: the hash of the registration, the hash of the registration before it in the agreement, the time and the proof of the registry. The first registration of an agreement has no previous_hash.",
           "type": "object",
           "properties": {
             "hash": { "$ref": "#/$defs/hash" },
             "previous_hash": { "$ref": "#/$defs/hash" },
             "registered_at": { "$ref": "#/$defs/moment" },
-            "signature": { "$ref": "#/$defs/signature" },
-            "signature_scheme": { "$ref": "#/$defs/signature_scheme" }
+            "proof": { "$ref": "#/$defs/proof" }
           },
-          "required": ["hash", "registered_at", "signature"],
+          "required": ["hash", "registered_at", "proof"],
           "additionalProperties": false
         }
       },

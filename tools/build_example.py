@@ -38,28 +38,37 @@ class Ledger:
     def public_key(self, role: str) -> str:
         return osa.public_key_text(self.keys[role])
 
+    def holder(self, role: str, holder_id: str) -> dict:
+        """The object of a role in Terms, with the method `ed25519`."""
+        return {"id": holder_id, "method": "ed25519", "key": self.public_key(role)}
+
     def header(self, doc_type: str) -> dict:
         return {"spec": "osa", "spec_version": "0.1", "type": doc_type, "agreement_id": self.agreement_id}
 
-    def registration(self, doc_hash: str, registered_at: str, previous_hash: str | None) -> dict:
-        """Sign a registration. `previous_hash` is None for the first record of the agreement."""
-        registration_hash = osa.registration_hash(doc_hash, registered_at, previous_hash)
+    def proof(self, role: str, purpose: str, hex_hash: str) -> dict:
+        """The proof of a role for a hash, by the method `ed25519`. The purpose is `document` or `registration`."""
+        return {"signature": osa.sign(self.keys[role], osa.signed_message(osa.MARKERS[purpose], hex_hash))}
+
+    def registration(self, doc_hash: str, signatures: list, registered_at: str, previous_hash: str | None) -> dict:
+        """Register a document that has these proofs. `previous_hash` is None for the first record of the agreement."""
+        registration_hash = osa.registration_hash(doc_hash, osa.proofs_hash(signatures), registered_at, previous_hash)
         registration = {"hash": registration_hash}
         if previous_hash is not None:
             registration["previous_hash"] = previous_hash
         registration["registered_at"] = registered_at
-        registration["signature"] = osa.sign_registration(self.keys["registry"], registration_hash)
+        registration["proof"] = self.proof("registry", "registration", registration_hash)
         return registration
 
     def record(self, document: dict, registered_at: str, previous_hash: str | None, roles: list[str] | None = None) -> dict:
         """Sign a document and its registration. The record is not added to the ledger."""
         doc_hash = osa.document_hash(document)
         roles = roles or SIGNERS.get(document["type"]) or [document["issued_by"]]
+        signatures = [{"role": role, "proof": self.proof(role, "document", doc_hash)} for role in roles]
         return {
             "document": document,
             "document_hash": doc_hash,
-            "signatures": [{"role": role, "signature": osa.sign_document(self.keys[role], doc_hash)} for role in roles],
-            "registration": self.registration(doc_hash, registered_at, previous_hash),
+            "signatures": signatures,
+            "registration": self.registration(doc_hash, signatures, registered_at, previous_hash),
         }
 
     def last_hash(self) -> str | None:
@@ -80,8 +89,8 @@ def audit_terms(ledger: Ledger, brief_hash: str) -> dict:
         "offer_expires_at": "2027-01-12T08:00:00Z",
         "effective_at": "2027-01-11T08:00:00Z",
         "parties": {
-            "client": {"id": "registry.example/users/alice", "public_key": ledger.public_key("client")},
-            "provider": {"id": "registry.example/agents/auditor", "public_key": ledger.public_key("provider")},
+            "client": ledger.holder("client", "registry.example/users/alice"),
+            "provider": ledger.holder("provider", "registry.example/agents/auditor"),
         },
         "brief_hash": brief_hash,
         "asset": {"id": "USDC", "decimals": 6},
@@ -106,7 +115,7 @@ def audit_terms(ledger: Ledger, brief_hash: str) -> dict:
             "notice_period": {"unit": "day", "count": 1},
             "dormancy_period": {"unit": "day", "count": 7},
         },
-        "registry": {"id": "registry.example", "public_key": ledger.public_key("registry")},
+        "registry": ledger.holder("registry", "registry.example"),
         "extensions": {},
     }
 

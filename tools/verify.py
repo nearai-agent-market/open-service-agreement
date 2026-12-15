@@ -6,8 +6,8 @@ registry does, and stops at the first record that the specification refuses. The
 must be in the order of the chain of registrations: the registration of each record names the
 registration of the record before it.
 
-It knows only the OSA scheme of signatures. It refuses Terms that permit a scheme of a layer,
-because it cannot check a signature in such a scheme.
+It knows only the method `ed25519`. It refuses Terms that name a method of a layer, because it
+cannot check a proof of such a method.
 
 It does not check these things:
 - that a `scheduled_at` is an occurrence of the `schedule_rrule` of its service;
@@ -32,8 +32,6 @@ REGISTRY_KINDS = ("silence", "no_decision", "late", "dormant")
 LIVE_STATES = ("pending", "accepted", "contested", "decided")
 MOMENT_MEMBERS = ("offer_expires_at", "effective_at", "starts_at", "ends_at", "scheduled_at", "issued_at", "registered_at")
 BAD_INPUT = (ValueError, KeyError, TypeError, OverflowError, RecursionError)
-# A signature scheme of a layer: the function gives the signed message from the marker and the hash in hex.
-Scheme = Callable[[bytes, str], bytes]
 
 
 class Failure(Exception):
@@ -114,8 +112,38 @@ def rate_of(terms: dict, service: str) -> dict:
     return rates[0]
 
 
-def key_holder(role: str, terms: dict) -> dict:
-    """The object of the Terms that has the key of a role and the list of its other signature schemes."""
+@dataclasses.dataclass(frozen=True)
+class Method:
+    """The checks of one method (section 3.2.1).
+
+    `check_holder` gets the object of a role in Terms. It raises ValueError when the object breaks a
+    rule of the method. `proof_is_valid` gets that object, a proof, the purpose of the proof
+    (`document` or `registration`) and the hash in hex.
+    """
+
+    check_holder: Callable[[dict], None]
+    proof_is_valid: Callable[[dict, dict, str, str], bool]
+
+
+def ed25519_holder(holder: dict) -> None:
+    """The key rule of section 3.2.2 for the key of a role."""
+    try:
+        osa.check_public_key(holder["key"])
+    except ValueError as error:
+        raise ValueError(f"key: {error}") from None
+
+
+def ed25519_proof_is_valid(holder: dict, proof: dict, purpose: str, hex_hash: str) -> bool:
+    """The check of section 3.2.2: the members of the proof, then the signature of the marker and the hash."""
+    validate(proof, "ed25519_proof")
+    return osa.signature_is_valid(holder["key"], proof["signature"], osa.signed_message(osa.MARKERS[purpose], hex_hash))
+
+
+ED25519 = Method(ed25519_holder, ed25519_proof_is_valid)
+
+
+def role_holder(role: str, terms: dict) -> dict:
+    """The object of a role in the Terms. It has the method of the role and the members of that method."""
     if role == "registry":
         return terms["registry"]
     if role == "arbiter":
@@ -187,8 +215,8 @@ class Contest:
 class Agreement:
     """The state of one agreement, computed from its records in the order of registration."""
 
-    def __init__(self, schemes: dict[str, Scheme] | None = None) -> None:
-        self.schemes = schemes or {}
+    def __init__(self, methods: dict[str, Method] | None = None) -> None:
+        self.methods = {"ed25519": ED25519, **(methods or {})}
         self.agreement_id = None
         self.versions: list[Version] = []
         self.documents: dict[str, dict] = {}
@@ -285,7 +313,8 @@ class Agreement:
                 known = previous in self.registrations
                 require(not known, "previous_hash names a record that a different record follows already")
                 raise Failure("previous_hash does not name the registration of the record before")
-        registration_hash = osa.registration_hash(doc_hash, registration["registered_at"], previous)
+        proofs_hash = osa.proofs_hash(record["signatures"])
+        registration_hash = osa.registration_hash(doc_hash, proofs_hash, registration["registered_at"], previous)
         require(registration["hash"] == registration_hash, "the hash of the registration does not match the registration")
         moment = osa.parse_moment(registration["registered_at"])
         require(self.last_registered is None or moment >= self.last_registered, "registered_at is earlier than in the record before")
@@ -301,10 +330,8 @@ class Agreement:
         roles = [item["role"] for item in record["signatures"]]
         require(sorted(roles) == sorted(signers), f"the signers must be {signers}, one time each")
         for item in record["signatures"]:
-            valid = self.signature_is_valid(item["role"], terms, item, osa.DOCUMENT_MARKER, doc_hash)
-            require(valid, f"the {item['role']} signature is not valid")
-        valid = self.signature_is_valid("registry", terms, registration, osa.REGISTRATION_MARKER, registration_hash)
-        require(valid, "the registration signature is not valid")
+            self.check_proof(item["role"], item["role"], terms, item["proof"], "document", doc_hash)
+        self.check_proof("registration", "registry", terms, registration["proof"], "registration", registration_hash)
 
         if document["type"] == "terms":
             self.register_terms(document, doc_hash, moment)
@@ -325,22 +352,19 @@ class Agreement:
         self.last_registered = moment
         self.registrations.append(registration_hash)
 
-    def signature_is_valid(self, role: str, terms: dict, signed: dict, marker: bytes, hex_hash: str) -> bool:
-        """Check one signature. `signed` has the `signature` and, for a scheme of a layer, the `signature_scheme`."""
-        holder = key_holder(role, terms)
-        scheme = signed.get("signature_scheme")
-        if scheme is None:
-            message = osa.signed_message(marker, hex_hash)
-        else:
-            permitted = scheme in holder.get("signature_schemes", [])
-            require(permitted, f"the scheme {scheme} is not in signature_schemes of the {role}")
-            message = self.schemes[scheme](marker, hex_hash)
-        return osa.signature_is_valid(holder["public_key"], signed["signature"], message)
+    def check_proof(self, name: str, role: str, terms: dict, proof: dict, purpose: str, hex_hash: str) -> None:
+        """Check one proof of a role by the method of that role in the Terms. `name` is the name of the proof in a message."""
+        holder = role_holder(role, terms)
+        try:
+            valid = self.methods[holder["method"]].proof_is_valid(holder, proof, purpose, hex_hash)
+        except Failure as failure:
+            raise Failure(f"the {name} proof: {failure}") from None
+        require(valid, f"the {name} proof is not valid")
 
     # Terms
 
     def check_terms(self, document: dict) -> dict:
-        """The checks of Terms that are necessary before the signatures are checked."""
+        """The checks of Terms that are necessary before the proofs are checked."""
         if not self.versions:
             require(document["version"] == 1, "the first record of an agreement is Terms version 1")
         else:
@@ -348,20 +372,20 @@ class Agreement:
             first = self.versions[0].document
             for name in ("parties", "asset", "registry"):
                 require(document[name] == first[name], f"{name} must be the same in every version")
-        keys = {
+        holders = {
             "parties.client": document["parties"]["client"],
             "parties.provider": document["parties"]["provider"],
             "registry": document["registry"],
         }
         if "dispute" in document:
-            keys["dispute.arbiter"] = document["dispute"]["arbiter"]
-        for name, party in keys.items():
+            holders["dispute.arbiter"] = document["dispute"]["arbiter"]
+        for name, holder in holders.items():
+            method = self.methods.get(holder["method"])
+            require(method is not None, f"{name}.method: the script cannot check the method {holder['method']}")
             try:
-                osa.check_public_key(party["public_key"])
+                method.check_holder(holder)
             except ValueError as error:
-                raise Failure(f"{name}.public_key: {error}") from None
-            for scheme in party.get("signature_schemes", []):
-                require(scheme in self.schemes, f"{name}.signature_schemes: the script cannot check the scheme {scheme}")
+                raise Failure(f"{name}.{error}") from None
         try:
             zoneinfo.ZoneInfo(document["term"]["timezone"])
         except (zoneinfo.ZoneInfoNotFoundError, ValueError):
@@ -640,12 +664,12 @@ def check_manifests(folder: pathlib.Path, data: dict) -> None:
             require(osa.sha256_hex(content) == entry["hash"], f"file {name}: the hash does not match")
 
 
-def check_folder(folder: pathlib.Path, schemes: dict[str, Scheme] | None = None) -> int:
-    """Check the records of one folder. `schemes` gives the schemes of layers that the caller can check, by name."""
+def check_folder(folder: pathlib.Path, methods: dict[str, Method] | None = None) -> int:
+    """Check the records of one folder. `methods` gives the methods of layers that the caller can check, by name."""
     data = load_json(folder / "records.json")
     shape = isinstance(data, dict) and isinstance(data.get("records"), list) and isinstance(data.get("manifests"), dict)
     require(shape, "records.json must have a list `records` and an object `manifests`")
-    agreement = Agreement(schemes)
+    agreement = Agreement(methods)
     for index, record in enumerate(data["records"], start=1):
         try:
             agreement.register(record)

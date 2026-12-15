@@ -80,7 +80,7 @@ An OSA document is a JSON object ([RFC 8259](#13-references)) in UTF-8 that foll
 
 1. A number MUST be an integer from 0 to 9007199254740991 (2^53 − 1). Fractions and exponents MUST NOT be used. Money is never a JSON number.
 2. The value `null` MUST NOT be used. A member that has no value is absent. An absent member and a `null` member give different hashes, so one rule is necessary.
-3. A document MUST NOT have a member that this specification does not define. The only place for other data is `extensions`. A receiver MUST refuse a document that breaks this rule.
+3. A document MUST NOT have a member that this specification does not define. Other data has two places only: `extensions`, and the object of a role in Terms, where the method of the role defines the members (3.2). A receiver MUST refuse a document that breaks this rule.
 4. Member names are in lower case with underscores.
 5. A string member that this specification defines MUST have at least one character, unless the text of the member says that it can be empty.
 
@@ -91,9 +91,8 @@ An OSA document is a JSON object ([RFC 8259](#13-references)) in UTF-8 that foll
 | `moment` | string | RFC 3339 date and time, in UTC with `Z`, whole seconds. | `"2027-01-11T08:06:00Z"` |
 | `period` | object | One `unit` and one `count`. See 2.4. | `{"unit": "day", "count": 3}` |
 | `amount` | string | A whole number of the smallest unit of the asset, with no leading zero. | `"15000000"` is 15 USDC when `decimals` is 6 |
-| `hash` | string | SHA-256, 64 characters of lower-case hex. | `"2cf7f844…35beb2b7"` |
+| `hash` | string | SHA-256, 64 characters of lower-case hex. | `"b1732763…c3decf08"` |
 | `uuid` | string | A UUID in lower case, chosen by the author of the document. | `"0f4d2c5e-8a1b-4c7d-9e3f-6b2a1d0c9e8f"` |
-| `public_key` | string | See 3.2. | `"ed25519:Bo1UJCvM…"` |
 
 A moment has no local offset. The time zone of the agreement (`term.timezone`) does not change how a moment is written. It changes how days, months and schedules are counted.
 
@@ -124,15 +123,15 @@ A document with its hash, its signatures and its registration is a **record**.
 ```json
 {
   "document": { "spec": "osa", "spec_version": "0.1", "type": "charge", "…": "…" },
-  "document_hash": "688db9428b3f739d7b8285d443dcdacf398b26de4a1bdc7f59625df18ded8fb4",
+  "document_hash": "13a00420e83545aa23d374b1111f340e18b0bb0520abb26572ff5f45fb29e780",
   "signatures": [
-    { "role": "provider", "signature": "ed25519:…" }
+    { "role": "provider", "proof": { "signature": "4SQPTC1D…" } }
   ],
   "registration": {
-    "hash": "01dba21b25ae6981f577d9e24f1a8fcbbb38a1efaf257510b490938aed3c5b07",
-    "previous_hash": "5084ee81c690aeaed8811b411707ac8df5ebe48ac2a17fddfbc2646c8f3483e0",
+    "hash": "63c47d07d824b11460c18a3d719a4e87d1de114d685b3e623fc7b51595990633",
+    "previous_hash": "5c4cb48142987371c427082324168cbb2da0fa00ee95a895d7644e845a32c2be",
     "registered_at": "2027-01-12T13:40:05Z",
-    "signature": "ed25519:…"
+    "proof": { "signature": "wZjggxLH…" }
   }
 }
 ```
@@ -149,78 +148,139 @@ A document names another document by its hash: `terms_hash`, `charge_hash`, `eve
 
 ### 3.2 Signatures
 
-A signature is an Ed25519 signature ([RFC 8032](#13-references)).
+A role **signs** a document when it makes a **proof** for the document hash. A proof is a JSON object. The **method** of the role says which members a proof has and how a reader checks it (3.2.1). This specification describes one method, `ed25519` (3.2.2): the role has a key in the Terms, and a proof has an Ed25519 signature of that key.
 
-- A public key is written as `ed25519:` and the 32 bytes of the key in base58, which is 32 to 44 characters.
-- A signature is written as `ed25519:` and the 64 bytes of the signature in base58, which is 64 to 88 characters.
-- Base58 uses the alphabet `123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`.
-
-**The public key.** A public key MUST decode to a point of the curve by the rules of [RFC 8032](#13-references), section 5.1.3. The point MUST NOT have small order. A point has small order when 8 times the point is the neutral element of the curve.
-
-To check a key, decode its 32 bytes to a point. When the decoding fails, the key breaks the rule. Then double the point three times. The result is 8 times the point. When the result is the neutral element, which is the point with `x` = 0 and `y` = 1, the key breaks the rule. For example, the byte `01` and then 31 bytes `00` are the neutral element itself, so a key with these bytes breaks the rule.
-
-The rule applies to the four keys in Terms: `parties.client.public_key`, `parties.provider.public_key`, `dispute.arbiter.public_key` and `registry.public_key`. The registry MUST refuse Terms that have a key that breaks the rule. A reader that checks the records refuses such Terms also. [Section 11](#11-security-and-privacy) gives the cause.
-
-**The signed message.** The scheme of this specification is the **OSA scheme**. In the OSA scheme, the signed message is the ASCII bytes of a marker and then the 32 bytes of a hash. No byte is between the marker and the hash, and no byte is after the hash.
-
-| Signature | Marker | Hash | Length of the signed message |
-|---|---|---|---|
-| each signature of a role under Terms, a Charge or an Event | `osa:document:` | the document hash (3.1) | 13 + 32 = 45 bytes |
-| the signature of the registry in a registration (3.3) | `osa:registration:` | the registration hash (3.3) | 17 + 32 = 49 bytes |
-
-1. The marker is not written in a record. A hash in a record is the bare hash.
-2. The marker is added only when a signature is made and when a signature is checked.
-3. A marker has no version.
-4. A record of the registry (7.5) is an Event. The signature of the registry as the author of that Event uses `osa:document:`. The signature of the registry in the registration of that Event uses `osa:registration:`.
-
-[Section 11](#11-security-and-privacy) gives the cause of the marker.
-
-Example, with the Charge of [`examples/single-job`](../examples/single-job). Its document hash is `688db9428b3f739d7b8285d443dcdacf398b26de4a1bdc7f59625df18ded8fb4`. The provider signs these 45 bytes, written here in hex:
-
-```text
-6f73613a646f63756d656e743a688db9428b3f739d7b8285d443dcdacf398b26de4a1bdc7f59625df18ded8fb4
-```
-
-The first 13 bytes are the text `osa:document:`, and the other 32 bytes are the document hash. The registration hash of the same record is `01dba21b25ae6981f577d9e24f1a8fcbbb38a1efaf257510b490938aed3c5b07`. The registry signs these 49 bytes:
-
-```text
-6f73613a726567697374726174696f6e3a01dba21b25ae6981f577d9e24f1a8fcbbb38a1efaf257510b490938aed3c5b07
-```
-
-The first 17 bytes are the text `osa:registration:`.
-
-**The signer computes the hash.** A signer MUST compute the hash from the document and MUST NOT sign a hash that it received. A registry or a product that asks for a signature MUST send the document.
-
-| Document | Signatures that it MUST have |
+| Document | Roles that MUST sign it |
 |---|---|
 | Terms | `client` and `provider` |
 | Charge | `provider` |
 | Event | the role in `issued_by` |
 
-A record has these signatures, one for each role, and no other signature. An entry of `signatures` has these members:
+The list `signatures` of a record has one entry for each of these roles, and no other entry. An entry has these members:
 
 | Member | Type | Required | Meaning |
 |---|---|---|---|
 | `role` | string | yes | `client`, `provider`, `arbiter` or `registry`. |
-| `signature` | string | yes | The signature of that role. |
-| `signature_scheme` | string | no | The name of the signature scheme. Absent for the OSA scheme. See "Signature schemes" below. |
+| `proof` | object | yes | The proof of that role for the document hash. The method of the role defines its members. |
 
-The key of a role comes from the Terms. For Terms it is the key in the document itself. For a Charge or an Event it is the key in the Terms version that `terms_hash` names: `parties.client.public_key`, `parties.provider.public_key`, `dispute.arbiter.public_key` or, for a record of the registry (7.5), `registry.public_key`.
+**The object of a role.** In the Terms, each role has one object: `parties.client`, `parties.provider`, `dispute.arbiter` or `registry`. The object has these members:
 
-**Signature schemes.** A signature scheme says how to compute the signed message. This specification describes only the OSA scheme. A layer ([section 10](#10-layers-and-extensions)) can describe a different scheme.
+| Member | Type | Required | Meaning |
+|---|---|---|---|
+| `id` | string | yes | A name for the holder of the role. The method says what the name means. |
+| `method` | string | yes | The name of the method of the role. |
+| other members | | | The members that the method defines. With the method `ed25519`, that is the member `key`. |
 
-1. **What a scheme changes.** A scheme changes only the signed message. The key is the same `public_key`, and the `signature` is written as this section says.
-2. **The name.** A scheme of a layer has a name of 1 to 64 characters. The characters are the lower-case letters `a` to `z`, the digits, `.`, `-` and `_`. The first character is a letter or a digit. The OSA scheme has no name in a record. A name that starts with `osa` is reserved for this specification. This version gives no such name, so the schema refuses it.
-3. **The scheme of one signature.** The member `signature_scheme` gives the name of the scheme of one signature. It is adjacent to the `signature`: in an entry of `signatures` and in the `registration` (3.3). When the member is absent, the signature is in the OSA scheme.
-4. **The schemes of one key.** In Terms, each object that has a `public_key` can have the list `signature_schemes`. The four objects are `parties.client`, `parties.provider`, `dispute.arbiter` and `registry`. The list gives the other schemes that are permitted for that key. It has one entry at least, and it has no name two times. The OSA scheme is permitted for each key, with or without a list, and it is not in the list. When the list is absent, only the OSA scheme is permitted.
-5. **The list of one signature.** The list that applies to a signature is the list of the key that checks it. It comes from the same object as that key: for Terms, from the document itself, and for a Charge or an Event, from the Terms version that `terms_hash` names.
-6. **The registry.** The registry MUST refuse a document that has a signature whose `signature_scheme` is not in the list of that key. The registry MUST refuse Terms when a `signature_schemes` list has a scheme that the registry cannot check. For each registration signature and for each record of the registry (7.5), the registry uses the OSA scheme or a scheme of `registry.signature_schemes`.
-7. **A reader.** A reader that checks the records refuses a signature whose scheme is not in the list of that key. When the scheme is in the list and the reader does not know the scheme, the result is "cannot check". It is not "not valid".
-8. **Before a party signs.** A party SHOULD NOT sign Terms when it cannot check a scheme in `registry.signature_schemes`, because the registry signs each record of the agreement.
-9. **Not in a hash.** `signature_scheme` is not in a document and not in the registration hash (3.3), and no one signs it. [Section 11](#11-security-and-privacy) says why this is safe.
-10. **No change in an agreement.** `parties` and `registry` are the same in each version (5.9). Thus the lists of the client, the provider and the registry do not change in an agreement. The list of the arbiter can change with a new Terms version, as the arbiter can.
+The object of a role MUST NOT have a member that its method does not define. A proof MUST NOT have a member that the method of its role does not define.
 
-The layer that describes a scheme MUST say how to compute the signed message for a document signature and for a registration signature. The signed message MUST depend on the hash and on the purpose: a different hash or a different purpose MUST give a different signed message. The signed message MUST NOT be equal to a signed message of the OSA scheme. A reader MUST be able to compute the signed message from the record only.
+**The method of a role.** The method of a role comes from the Terms. For Terms it is in the document itself. For a Charge or an Event it is in the Terms version that `terms_hash` names. A role has one method, and a record does not name a method.
+
+**The signer computes the hash.** A role that signs MUST compute the hash from the document and MUST NOT sign a hash that it received. A registry or a product that asks a role to sign MUST send the document.
+
+**The result of a check.** The check of a proof gives "valid" or "not valid". A reader that does not know the method of a role cannot check a proof of that role. The result is then "cannot check". It is not "not valid". The result is also "cannot check" when the method uses data that is not in the record and the reader does not have that data.
+
+**The registry.** The registry MUST refuse Terms when it cannot check the method of a role. It MUST refuse Terms when the object of a role breaks a rule of its method. It MUST refuse a document that has a proof that is not valid.
+
+**Before a party signs.** A party SHOULD NOT sign Terms when it cannot check the method of the registry, because the registry makes a proof for each record of the agreement. The methods of the other roles are in the Terms. Thus a party knows, before it signs, how each role signs and whom a reader trusts for its proofs (3.2.1).
+
+**No change in an agreement.** `parties` and `registry` are the same in each version (5.9). Thus the methods of the client, the provider and the registry do not change in an agreement. The arbiter can change with a new Terms version, and its method can change with it.
+
+#### 3.2.1 Methods
+
+A method says how a role makes a proof and how a reader checks it. This specification describes the method `ed25519` (3.2.2). A layer ([section 10](#10-layers-and-extensions)) can describe a different method.
+
+**The name.** A method has a name of 1 to 64 characters. The characters are the lower-case letters `a` to `z`, the digits, `.`, `-`, `_` and `/`. A name with no `/` is a name of this specification. This version has one such name, `ed25519`, and the schema refuses each other name with no `/`. The name of a method of a layer is a domain name that the layer controls, then `/`, then a name that the layer selects, for example `example.com/wallet`. Thus two layers do not give the same name to two different methods.
+
+**The purpose of a proof.** A proof is for one hash and one purpose.
+
+| Purpose | Who makes the proof | Hash |
+|---|---|---|
+| `document` | a role that signs Terms, a Charge or an Event | the document hash (3.1) |
+| `registration` | the registry, when it registers a document | the registration hash (3.3) |
+
+A record of the registry (7.5) is an Event. The proof of the registry as the author of that Event has the purpose `document`. The proof of the registry in the registration of that Event has the purpose `registration`.
+
+**The description of a method.** The description of a method MUST give these things:
+
+1. **The name** of the method.
+2. **The members in Terms.** The members that the object of a role has in addition to `id` and `method`, the encoding of each value, and what the `id` means.
+3. **The proof.** The members of a proof and the encoding of each value.
+4. **The check.** How a reader checks a proof for a hash and a purpose. When a key signs bytes, the description gives those bytes for each purpose.
+5. **The values that the check refuses.** Each value in Terms or in a proof that the check does not accept, for example a weak key.
+6. **The data that is not in the record.** The data that the check uses in addition to the record, or the statement that it uses none.
+7. **Trust.** Whom a reader trusts when it accepts a proof: no one, the registry, or a party that the description names.
+8. **Test records.** At least one set of records that the check accepts and one set that it refuses.
+
+**The rules of a method.** A method MUST follow these rules:
+
+1. **One hash and one purpose.** A proof for one hash and one purpose MUST NOT be valid for a different hash or for a different purpose.
+2. **The same result for each reader.** Two readers that know the method MUST get the same result from the same record and from the same data that the record names. The description says which values the check refuses, so that two libraries do not give two results.
+3. **The same result at each time.** The result of a check MUST NOT change with time. When the check uses data that is not in the record, the record MUST name that data in such a way that the data cannot change, for example a block of a chain by its number and its hash. A check MUST NOT use data that can change, for example the content at a URL or the keys that an account has at the time of the check. See [open issue 18](#12-open-issues).
+4. **Different bytes.** When a key signs bytes in a method of a layer, those bytes MUST NOT be equal to bytes that a key signs in the method `ed25519`.
+5. **No change to the result.** A change to the description of a method MUST NOT change the result of a check. A method that needs such a change gets a new name.
+
+The members of a method in Terms and the members of a proof follow the JSON profile in 2.2.
+
+#### 3.2.2 The method `ed25519`
+
+In the method `ed25519`, a role has an Ed25519 key ([RFC 8032](#13-references)), and a proof is a signature of that key. The parts of this section are in the order of the description in 3.2.1.
+
+**The members in Terms.** In addition to `id` and `method`, the object of the role has the member `key` and no other member.
+
+| Member | Type | Required | Meaning |
+|---|---|---|---|
+| `key` | string | yes | The public key of the role: the 32 bytes of the key in base58, which is 32 to 44 characters. |
+
+The `id` is a name for people. No check of this specification uses it.
+
+**The proof.** A proof has the member `signature` and no other member.
+
+| Member | Type | Required | Meaning |
+|---|---|---|---|
+| `signature` | string | yes | The 64 bytes of the signature in base58, which is 64 to 88 characters. |
+
+Base58 uses the alphabet `123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`.
+
+**The signed message.** The signed message is the ASCII bytes of a marker and then the 32 bytes of the hash. No byte is between the marker and the hash, and no byte is after the hash.
+
+| Purpose | Marker | Hash | Length of the signed message |
+|---|---|---|---|
+| `document` | `osa:document:` | the document hash (3.1) | 13 + 32 = 45 bytes |
+| `registration` | `osa:registration:` | the registration hash (3.3) | 17 + 32 = 49 bytes |
+
+1. The marker is not written in a record. A hash in a record is the bare hash.
+2. The marker is added only when a signature is made and when a signature is checked.
+3. A marker has no version.
+
+[Section 11](#11-security-and-privacy) gives the cause of the marker.
+
+**The check.** A proof is valid when its `signature` is an Ed25519 signature of the signed message that is valid for the `key` of the role.
+
+Example, with the Charge of [`examples/single-job`](../examples/single-job). Its document hash is `13a00420e83545aa23d374b1111f340e18b0bb0520abb26572ff5f45fb29e780`. The provider signs these 45 bytes, written here in hex:
+
+```text
+6f73613a646f63756d656e743a13a00420e83545aa23d374b1111f340e18b0bb0520abb26572ff5f45fb29e780
+```
+
+The first 13 bytes are the text `osa:document:`, and the other 32 bytes are the document hash. The registration hash of the same record is `63c47d07d824b11460c18a3d719a4e87d1de114d685b3e623fc7b51595990633`. The registry signs these 49 bytes:
+
+```text
+6f73613a726567697374726174696f6e3a63c47d07d824b11460c18a3d719a4e87d1de114d685b3e623fc7b51595990633
+```
+
+The first 17 bytes are the text `osa:registration:`.
+
+**The key rule.** A key MUST decode to a point of the curve by the rules of [RFC 8032](#13-references), section 5.1.3. The point MUST NOT have small order. A point has small order when 8 times the point is the neutral element of the curve.
+
+To check a key, decode its 32 bytes to a point. When the decoding fails, the key breaks the rule. Then double the point three times. The result is 8 times the point. When the result is the neutral element, which is the point with `x` = 0 and `y` = 1, the key breaks the rule. For example, the byte `01` and then 31 bytes `00` are the neutral element itself, so a key with these bytes breaks the rule.
+
+The registry MUST refuse Terms that have a key that breaks the rule. A reader that checks the records refuses such Terms also. [Section 11](#11-security-and-privacy) gives the cause.
+
+**The data that is not in the record.** The check uses none.
+
+**Trust.** A reader trusts no one. Only a holder of the private key can make a proof that is valid.
+
+**Test records.** The records of [`examples/single-job`](../examples/single-job) and [`examples/silent-acceptance`](../examples/silent-acceptance) are records that the check accepts. [`tools/test_verify.py`](../tools/test_verify.py) has records that it refuses.
 
 ### 3.3 Registration
 
@@ -232,15 +292,14 @@ To register a document, the registry:
 2. sets `registered_at` to the current time of its own clock;
 3. sets `previous_hash` to the registration hash of the last record of the agreement. The first record of an agreement has no record before it, and its registration has no `previous_hash`;
 4. computes the registration hash and writes it in `hash`;
-5. signs the registration, in the OSA scheme or in a scheme of `registry.signature_schemes` (3.2). In the OSA scheme, the signed message is the ASCII bytes of `osa:registration:` and then the 32 bytes of the registration hash. The key is `registry.public_key` in the Terms.
+5. makes its proof for the registration hash, with the purpose `registration`, by the method of the registry in the Terms (3.2). With the method `ed25519`, the signed message is the ASCII bytes of `osa:registration:` and then the 32 bytes of the registration hash, and the key is `registry.key` in the Terms (3.2.2).
 
 | Member | Type | Required | Meaning |
 |---|---|---|---|
 | `hash` | hash | yes | The registration hash. |
 | `previous_hash` | hash | each record but the first | The registration hash of the record before this one in the same agreement. |
 | `registered_at` | moment | yes | The time on the clock of the registry when it registered the document. |
-| `signature` | string | yes | The signature of the registry. In the OSA scheme, the signed message is `osa:registration:` and then the registration hash. It is written as in 3.2. |
-| `signature_scheme` | string | no | The name of the signature scheme (3.2). Absent for the OSA scheme. |
+| `proof` | object | yes | The proof of the registry for the registration hash, with the purpose `registration`. The method of the registry in the Terms defines its members (3.2). |
 
 **The registration hash.** The registration hash is SHA-256 over the canonical form (3.1) of an object with these members and no other member. It is written in lower-case hex.
 
@@ -248,23 +307,32 @@ To register a document, the registry:
 |---|---|
 | `document_hash` | The `document_hash` of the record (3.1). |
 | `previous_hash` | The `previous_hash` of the registration. This member is absent when the registration has none. |
+| `proofs_hash` | The hash of the proofs: SHA-256 over the canonical form (3.1) of the list `signatures` of the record, in lower-case hex. The list is hashed with its entries in the order that they have in the record. |
 | `registered_at` | The `registered_at` of the registration. |
 
-The members `hash`, `signature` and `signature_scheme` of the registration are not in this object.
+The members `hash` and `proof` of the registration are not in this object. The value of `proofs_hash` is not written in a record: a reader computes it from the list `signatures`.
 
-Example, with the first two records of [`examples/single-job`](../examples/single-job). The first record is Terms version 1. No record is before it, so the registry hashes this text:
+**The proofs are in the registration hash.** The registry thus signs the exact proofs that it checked. A change to a proof of a registered record, a new entry, a removed entry or a different order of the entries gives a different `proofs_hash`, and the registration hash is then different. This is necessary for a method whose proof has more than a signature, for example the name of data that is not in the record (3.2.1): no one can put a different proof in the place of the proof that the registry checked.
 
-```text
-{"document_hash":"2cf7f8444cfdb612f8272f0a33a08dd8659af371d1e6d59a055f381035beb2b7","registered_at":"2027-01-11T07:50:03Z"}
-```
-
-The result is `bb857dafaef6265487f4c5f37faa81f6456d31431242abab897715e5ed57b9d9`. It is the `hash` of the first registration. The second record is the `open` event. Its `previous_hash` is the `hash` of the first registration, and the registry hashes this text:
+Example, with the first two records of [`examples/single-job`](../examples/single-job). The first record is Terms version 1. Its list `signatures` has the proof of the client and then the proof of the provider. The canonical form of the list is this text:
 
 ```text
-{"document_hash":"645015fc75a77636d6de76bacaa8d92032512f84fa502289889a17ad5441d930","previous_hash":"bb857dafaef6265487f4c5f37faa81f6456d31431242abab897715e5ed57b9d9","registered_at":"2027-01-11T08:06:01Z"}
+[{"proof":{"signature":"481eJpQfc33ykzjTnhpkNHDFcEPKEHdtK7a1CP2aa4196hrJnUJhmLyPLgHcQ1RfdK4Suzcjs4Pr5FCgzLNzWm6x"},"role":"client"},{"proof":{"signature":"5CZk4Ko8udB5oMNyWDUuRqmPAM3SJAFXzP7KkpBsaxFy8LjCnZfwuNzRLij9tHAE4C2ayaZ1Sg4YK9xAe7U1cpmX"},"role":"provider"}]
 ```
 
-The result is `5084ee81c690aeaed8811b411707ac8df5ebe48ac2a17fddfbc2646c8f3483e0`. The third record names this value in its `previous_hash`.
+Its SHA-256 is `bef0dd276443ec2c6987e9241c9d68508a54d71c2df4a00c8ddb2f0d307c28e7`. No record is before the first record, so the registry hashes this text:
+
+```text
+{"document_hash":"b1732763c54bc7430e40359d26809054647782098926d5ab159663c7c3decf08","proofs_hash":"bef0dd276443ec2c6987e9241c9d68508a54d71c2df4a00c8ddb2f0d307c28e7","registered_at":"2027-01-11T07:50:03Z"}
+```
+
+The result is `7519c0860bcdd3019ace961cbaf5109f718e4adf247131f120cfc7dacbee6ccd`. It is the `hash` of the first registration. The second record is the `open` event. Its `previous_hash` is the `hash` of the first registration, and the hash of its proofs is `148e7276d89a732c51052c3b19e4197ccd9cc58ec53d38951bcad59c75c0d73a`. The registry hashes this text:
+
+```text
+{"document_hash":"3748e5cf90075a8bd38647df490c968b676e06673621ebdaad0917646c0045aa","previous_hash":"7519c0860bcdd3019ace961cbaf5109f718e4adf247131f120cfc7dacbee6ccd","proofs_hash":"148e7276d89a732c51052c3b19e4197ccd9cc58ec53d38951bcad59c75c0d73a","registered_at":"2027-01-11T08:06:01Z"}
+```
+
+The result is `5c4cb48142987371c427082324168cbb2da0fa00ee95a895d7644e845a32c2be`. The third record names this value in its `previous_hash`.
 
 **The chain.** The registrations of an agreement make one chain:
 
@@ -275,13 +343,13 @@ The result is `5084ee81c690aeaed8811b411707ac8df5ebe48ac2a17fddfbc2646c8f3483e0`
 
 The order of the records of an agreement is the order of this chain, from the first record. Where this text says that a document is registered before or after a different document, it means the order of the chain.
 
-A registration hash is computed from the registration hash before it. Thus it depends on all the earlier records of the agreement. A change to a record changes the registration hash of that record and of every later record.
+A registration hash is computed from the registration hash before it. Thus it depends on all the earlier records of the agreement. A change to a record, to its document or to its proofs, changes the registration hash of that record and of every later record.
 
 The member `hash` lets a person follow the chain by eye: the `previous_hash` of a registration is the `hash` of the registration before it. A reader that checks the records MUST compute each registration hash again and MUST refuse a registration whose `hash` is different.
 
 The registration names the record before it. The document does not, because the author does not know the last record of the agreement when it signs. A document names another document only by its hash (3.1). The `previous_hash` of a registration is not the `previous_hash` of Terms (5.1): the first names a registration, and the second names a version of the Terms.
 
-**Proof against the registry.** Two registrations of one agreement that have valid signatures of the registry, different registration hashes and the same `previous_hash` are proof that the registry broke rule 3. Two registrations of one agreement that have valid signatures of the registry, different registration hashes and no `previous_hash` are the same proof: the agreement then has two first records.
+**Proof against the registry.** Two registrations of one agreement that have valid proofs of the registry, different registration hashes and the same `previous_hash` are proof that the registry broke rule 3. Two registrations of one agreement that have valid proofs of the registry, different registration hashes and no `previous_hash` are the same proof: the agreement then has two first records.
 
 **A deadline that a document starts counts from the registration time of that document.** The member `issued_at` in a Charge or an Event is the word of its author. It gives information and it starts no deadline. The other deadlines start at a moment that the Terms give, such as a scheduled moment or the end of a statement period (8.3).
 
@@ -361,9 +429,9 @@ A Terms version MUST be registered at or before its `effective_at`.
 |---|---|---|---|
 | `parties.client` | object | yes | The party that orders the work and pays. |
 | `parties.provider` | object | yes | The party that does the work. |
-| `….id` | string | yes | A name for the party. This draft does not fix its format. |
-| `….public_key` | public_key | yes | The key that checks the signatures of the party. |
-| `….signature_schemes` | list | no | The names of the other signature schemes that are permitted for the key (3.2). Absent means that only the OSA scheme is permitted. |
+| `….id` | string | yes | A name for the party. The method of the party says what the name means (3.2). With the method `ed25519`, this draft does not fix its format. |
+| `….method` | string | yes | The name of the method of the party (3.2.1). |
+| `….key` | string | with the method `ed25519` | The public key that checks the proofs of the party (3.2.2). A different method has its own members in the place of this one. |
 
 ### 5.3 `asset`
 
@@ -447,7 +515,7 @@ A charge MUST pass the limits of its service and the limits of the agreement (8.
 
 | Member | Type | Required | Meaning |
 |---|---|---|---|
-| `arbiter` | object | yes | Who decides a contested charge: `id`, `public_key` and the optional `signature_schemes`, as for a party. It can be the registry. |
+| `arbiter` | object | yes | Who decides a contested charge: `id`, `method` and the members of the method, as for a party (5.2). It can be the registry. |
 | `rules_hash` | hash | no | SHA-256 over the bytes of the document with the dispute rules. |
 | `response_period` | period | yes | The time for the other party to answer a contest. |
 | `decision_period` | period | yes | The time for the arbiter to decide, counted from the end of the response period. |
@@ -459,9 +527,9 @@ When the Terms have no `dispute` block, a contest by the client is final: the ch
 
 | Member | Type | Required | Meaning |
 |---|---|---|---|
-| `registry.id` | string | yes | A name for the registry. This draft does not fix its format. |
-| `registry.public_key` | public_key | yes | The key that checks the registration signatures and the records of the registry (7.5). |
-| `registry.signature_schemes` | list | no | The names of the other signature schemes that are permitted for the key (3.2). Absent means that only the OSA scheme is permitted. |
+| `registry.id` | string | yes | A name for the registry. The method of the registry says what the name means (3.2). With the method `ed25519`, this draft does not fix its format. |
+| `registry.method` | string | yes | The name of the method of the registry (3.2.1). The registry makes the proof of each registration (3.3) and the proof of each record of its own (7.5) by this method. |
+| `registry.key` | string | with the method `ed25519` | The public key that checks the proofs of the registry (3.2.2). A different method has its own members in the place of this one. |
 
 ### 5.9 Versions
 
@@ -497,11 +565,13 @@ The Terms of a weekly job: one article each Monday for four weeks, 20 USDC an ar
   "parties": {
     "client": {
       "id": "registry.example/users/alice",
-      "public_key": "ed25519:Bo1UJCvMCGnoBH9JNubSS8rgR6wyuXe4wkdQZ4B84vTi"
+      "method": "ed25519",
+      "key": "Bo1UJCvMCGnoBH9JNubSS8rgR6wyuXe4wkdQZ4B84vTi"
     },
     "provider": {
       "id": "registry.example/agents/writer",
-      "public_key": "ed25519:qV1tDWaekV9JSwjaD9CGTYrmQAiBmhzFRAtvT8jG7dV"
+      "method": "ed25519",
+      "key": "qV1tDWaekV9JSwjaD9CGTYrmQAiBmhzFRAtvT8jG7dV"
     }
   },
   "brief_hash": "9936d53ee14488da5f9c987cd8534d7022f13e1f6c3a5ca98053dd434722636a",
@@ -530,7 +600,8 @@ The Terms of a weekly job: one article each Monday for four weeks, 20 USDC an ar
   },
   "registry": {
     "id": "registry.example",
-    "public_key": "ed25519:61sJfw9ZVpu6Kt1CEeEZP8zdztQ1sor5qw66fcX4btFf"
+    "method": "ed25519",
+    "key": "61sJfw9ZVpu6Kt1CEeEZP8zdztQ1sor5qw66fcX4btFf"
   },
   "extensions": {}
 }
@@ -680,7 +751,7 @@ When a deadline passes and the document that it waits for is not registered, the
 | `late` | delivery | no charge for the unit is registered | see below |
 | `dormant` | dormancy | the agreement has not ended | nothing |
 
-1. **Author.** `issued_by` is `registry`. The record has one signature, with the role `registry`, made with `registry.public_key` (3.2). It has an `event_id` and a `terms_hash` (7.3) as every Event, and the registry registers it as every document (3.3). Its `issued_at` is the time on the clock of the registry.
+1. **Author.** `issued_by` is `registry`. The list `signatures` of the record has one entry, with the role `registry`. The registry makes the proof of that entry by its method in the Terms, with the purpose `document` (3.2). The record has an `event_id` and a `terms_hash` (7.3) as every Event, and the registry registers it as every document (3.3). Its `issued_at` is the time on the clock of the registry.
 2. **Not before the deadline.** The `registered_at` of the record MUST be at or after the deadline.
 3. **Before any other document.** The registry MUST register each record that is due before it registers any other document of the agreement at or after that deadline. When more than one record is due, the registry registers them in the order of their deadlines.
 4. **The state changes at the record.** The effect starts when the record is registered: the charge becomes accepted or rejected, the unit becomes late, the agreement ends. Until then the charge is pending or contested, the unit is not late, and the agreement has not ended.
@@ -800,12 +871,12 @@ The registry is the party that makes the set of documents one ordered record.
 The registry MUST:
 
 1. check each document against the JSON profile (2.2) and the members of its type;
-2. check the hash and the signatures (3.1, 3.2), and refuse a signature whose `signature_scheme` is not permitted for its key;
-3. check the four public keys of Terms by the key rule, and refuse Terms that permit a signature scheme that the registry cannot check (3.2);
+2. check the hash of the document and the proof of each role that signs it (3.1, 3.2);
+3. for Terms, check the object of each role by the rules of its method, which is the key rule for the method `ed25519`, and refuse Terms that name a method that the registry cannot check (3.2);
 4. check every hash that the document points to: the target is registered and belongs to the same agreement;
 5. run the checks of the type: 5.1 and 5.9 for Terms, 6.4 for a Charge, 7.2 to 7.4 for an Event;
 6. refuse a document that fails a check, and register nothing of it;
-7. register an accepted document: record `registered_at`, name the registration of the last record of the agreement in `previous_hash`, compute the registration hash and sign it (3.3);
+7. register an accepted document: record `registered_at`, name the registration of the last record of the agreement in `previous_hash`, compute the registration hash, which covers the proofs of the record, and make its proof for that hash (3.3);
 8. register its own record when a deadline passes with no answer, before any other document of the agreement (7.5);
 9. keep the records in the order of the chain (3.3);
 10. give each party of the agreement every record of the agreement.
@@ -823,19 +894,20 @@ A layer is a product or a protocol that uses OSA and adds what OSA leaves out: a
 - A layer puts its data into `extensions` of a document. `extensions` is inside the document, so it is hashed and signed with it.
 - A layer SHOULD put its members under one name of its own, for example `"extensions": {"example.com": {…}}`.
 - The checks of this specification never depend on `extensions`. A document that is valid stays valid when its `extensions` are ignored.
-- A layer MAY describe a signature scheme (3.2). The layer gives the name of the scheme and says how to compute the signed message.
+- A layer MAY describe a method (3.2.1). The description gives each thing that 3.2.1 lists, and the method follows the rules of 3.2.1.
 - A layer MAY make the rules stricter. It MAY, for example, allow only one service in an agreement or ask for explicit acceptance of a late charge. A layer MUST NOT make a document valid that this specification refuses.
 
 A fee of a registry or a marketplace is not a member of the Terms. A registry can change its fee, and a fee in every agreement would be hard to change. See [open issue 9](#12-open-issues).
 
 ## 11. Security and privacy
 
-- **A signature has a marker.** A signature over 32 bare bytes can also be a valid signature for a different system that signs a 32-byte hash. In the OSA scheme, the signed message thus starts with `osa:document:` or `osa:registration:` (3.2), and a signature for a document is not a valid signature for a registration. A signer computes the hash from the document, so that no one can give it a hash of unknown content to sign. The marker does not protect a key that signs any bytes that a different system gives to it.
-- **Weak public keys.** For a public key of small order, a person with no private key can make a signature that is valid. Libraries also differ for such a key: one library accepts the signature, and a different library refuses it. The key rule (3.2) refuses such a key in the Terms.
-- **The scheme of a signature is not signed.** `signature_scheme` is not in a hash, and no one signs it. This is safe for two causes. A person who changes the member makes no new signature: the signature stays valid only for the bytes that the key signed. The registry and a reader accept a scheme only when it is in the list of the key. That list is in the Terms, under the signatures of the client and the provider, and no one can change it after they sign. Each scheme in a list is one more way to sign with the key, so the risk of a scheme is the risk of the party that lists it.
-- **No key rotation.** The keys of the parties are fixed for all versions of an agreement. A party that loses its key cannot sign under the agreement. A stolen key signs valid documents.
+- **A signature has a marker.** A signature over 32 bare bytes can also be a valid signature for a different system that signs a 32-byte hash. In the method `ed25519`, the signed message thus starts with `osa:document:` or `osa:registration:` (3.2.2), and a signature for a document is not a valid signature for a registration. A signer computes the hash from the document, so that no one can give it a hash of unknown content to sign. The marker does not protect a key that signs any bytes that a different system gives to it.
+- **Weak public keys.** For a public key of small order, a person with no private key can make a signature that is valid. Libraries also differ for such a key: one library accepts the signature, and a different library refuses it. The key rule (3.2.2) refuses such a key in the Terms.
+- **The method is in the Terms, and the proofs are in the registration.** The method of a role is in the Terms, under the proofs of the client and the provider, and no one can change it after they sign. A record does not name a method, so no one can move a proof to a different method. The registration hash covers the proofs of the record (3.3). A registry that changes a proof of a registered record makes a second registration with the same `previous_hash`, and that is proof against the registry.
+- **What a method asks a reader to trust.** With the method `ed25519`, a reader trusts no one for a proof. A method of a layer can ask for more: it can use data that is not in the record, or the word of a third party. The description of the method says so (3.2.1). The method of each role is in the Terms, so a party sees it before it signs. A party that signs Terms accepts the methods of the other roles.
+- **No key rotation.** The object of a party is fixed for all versions of an agreement. With the method `ed25519`, the key of the party is thus fixed. A party that loses its key cannot sign under the agreement. A stolen key signs valid documents.
 - **The registry sets the time and the order.** Deadlines count from `registered_at`, not from the clock of a party, and the order of the records is the order of the chain that the registry builds (3.3). A registry can delay a document, hold it or refuse it, and it can register its own record late. This is not a defect of the format. The registry is responsible for its speed and for its honesty, and the client and the provider select the registry when they sign the Terms. No rule extends a deadline when the registry is slow or not available.
-- **What the registry cannot do.** It cannot make a document of a party, because it does not have the party's key. Its own signature ties it to each registration hash, and thus to the time that it recorded and to all the records before it. When the registry changes a record, or puts a record in or takes a record out before the end of the chain, the new chain and a copy of the old chain have two registrations with different registration hashes and the same `previous_hash`, or two first registrations. That is proof against the registry (3.3). Each party SHOULD keep its copies of all records.
+- **What the registry cannot do.** It cannot make a document of a party that has the method `ed25519`, because it does not have the party's key. Its own proof ties it to each registration hash, and thus to the time that it recorded, to the proofs that it checked and to all the records before it. When the registry changes a record, or puts a record in or takes a record out before the end of the chain, the new chain and a copy of the old chain have two registrations with different registration hashes and the same `previous_hash`, or two first registrations. That is proof against the registry (3.3). Each party SHOULD keep its copies of all records.
 - **Time zone data.** Calendar units and schedules are computed with the IANA time zone database (2.4). A new release of the database can change the rules of a zone for a future date. Two implementations with different releases can then compute different deadlines from the same documents. This draft does not say which release applies. This is a known limit. An agreement with `UTC` as its `term.timezone` does not have it.
 - **Replay.** `terms_hash` in every Charge and Event ties the signature to one exact Terms version. The ids make a repeated document harmless (3.4).
 - **Unknown members.** A document with an unknown member is refused. A signed document can therefore not carry a meaning that one side reads and the other side ignores. Data in `extensions` is signed too, and the layer that defines it says what it means.
@@ -846,8 +918,8 @@ A fee of a registry or a marketplace is not a member of the Terms. A registry ca
 
 The text above is the current draft. These points are not final, and several of them can change the bytes that are hashed and signed. A closed issue keeps its number, because other text names the issues by number.
 
-1. **Encoding of hashes, keys and signatures.** The draft uses hex for hashes and `ed25519:` with base58 for keys and signatures, and signs a marker and the hash. The alternative is JWS with a detached payload over the canonical form, which also allows other key types. A signature scheme (3.2) changes only the signed message, and a different key type stays open.
-2. **Purpose prefix for signatures.** Closed on 15 December 2026. The signed message starts with a marker: `osa:document:` for a document and `osa:registration:` for a registration (3.2).
+1. **Encoding of hashes, keys and signatures.** The draft uses hex for hashes. The method `ed25519` uses base58 for keys and signatures, and signs a marker and the hash (3.2.2). The alternative is JWS with a detached payload over the canonical form. A different key type is a different method (3.2.1), and this draft describes no method for one.
+2. **Purpose prefix for signatures.** Closed on 15 December 2026. In the method `ed25519`, the signed message starts with a marker: `osa:document:` for a document and `osa:registration:` for a registration (3.2.2).
 3. **Order of the records in the registration.** Closed on 15 December 2026. The registration names the registration before it in the member `previous_hash`, and the registrations of an agreement make one chain (3.3).
 4. **When an `open` event is necessary.** Closed on 15 December 2026. Each Charge names an `open` event, and the `open` event of a scheduled unit names the unit in `scheduled_at` (6.3, 7.4).
 5. **How an Event names a statement.** A statement has no hash. Candidates: the members `service` and `statement_at` (the moment the period closed) in the Event, or the `event_hash` of the `open` event of that period. The same question applies to the `silence` record of a statement.
@@ -856,13 +928,14 @@ The text above is the current draft. These points are not final, and several of 
 8. **Redo after a decision.** A `decide` event that awards zero and gives the provider a new deadline for the same unit is not in the draft.
 9. **Receipts and fees.** A record of each money movement, with the fee that the registry took and the hash of its published fee schedule, signed by the registry. The value `registry` of `issued_by` exists only for the four kinds in 7.5, so a receipt needs a new kind.
 10. **Encryption of private content.** The draft leaves it to a layer. Every hash is over clear text, so the people who can read the content can change later.
-11. **Parties with no key of their own.** How a product signs for a user who holds no key, and what such a signature proves.
+11. **Parties with no key of their own.** How a product signs for a user who holds no key, and what such a proof says. A method (3.2.1) is the place for the answer: a third party makes the proof, and the description of the method says that a reader trusts that party. This draft describes no such method.
 12. **Pause.** The draft has no way to suspend an agreement and resume it.
 13. **Part acceptance by the client.** In the draft the client accepts or contests a whole charge. Only the arbiter can award a part.
 14. **Work that is open when the agreement ends**, and the time limit for a provider's contest of a rejection by silence.
-15. **Formats of `parties.*.id`, `registry.id` and `asset.id`.** Free strings in the draft.
+15. **Formats of `parties.*.id`, `registry.id` and `asset.id`.** The method of a role says what its `id` means (3.2.1). With the method `ed25519` the `id` is a free string. `asset.id` is a free string.
 16. **The recurrence rule profile.** Which parts of RFC 5545 are allowed in `schedule_rrule`. Section 2.4 gives the rules for the month end and for clock changes, and a set of test cases for them is still missing.
 17. **Rules that are drafted but not yet tested by an implementation:** the amendment rules in 5.9, the counted amounts in 8.2, the end with no notice in 8.4, the timing of a dispute in 8.5.
+18. **Methods that use data that is not in the record.** Section 3.2.1 permits a method whose check uses such data, for example the keys that an account had on a chain at one block. These points are open: which member of the record names the data and who writes it, when a reader accepts a block as final, and how far the time of the block can be from `registered_at`. When the signer selects the block, it can select an old block in which a key that the account removed later was still valid. A proposal is that the registry names the block when it registers the document.
 
 Comments are welcome as issues in the repository.
 
