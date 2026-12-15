@@ -144,12 +144,9 @@ def ed25519_proof_is_valid(holder: dict, proof: dict, purpose: str, hex_hash: st
 
 
 def nep413_proof_is_valid(holder: dict, proof: dict, purpose: str, hex_hash: str, terms: dict) -> bool:
-    """The check of the method `nep413` (methods/nep413.md): the members of the proof, then the signature of the bytes of NEP-413.
-
-    The schema lets only the client and the provider have this method, so the purpose is `document`.
-    """
+    """The check of the method `nep413` (methods/nep413.md): the members of the proof, then the signature of the bytes of NEP-413 for the purpose and the hash."""
     validate(proof, "nep413_proof")
-    signed = osa.nep413_document_bytes(hex_hash, terms["registry"]["id"], proof.get("callback_url"))
+    signed = osa.nep413_proof_bytes(purpose, hex_hash, terms["registry"]["id"], proof.get("callback_url"))
     return osa.signature_is_valid(holder["key"], proof["signature"], signed)
 
 

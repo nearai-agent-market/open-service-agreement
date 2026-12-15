@@ -33,8 +33,8 @@ class Ledger:
     """The records of one agreement. It signs for each role and it registers as the registry does.
 
     `attesters` gives the roles that have no key. For each such role, it names the key of the
-    attester that makes the proofs of the role. The roles in `nep413_roles` sign with a NEAR
-    wallet, by the method `nep413`.
+    attester that makes the proofs of the role. The keys in `nep413_roles` sign by the method
+    `nep413`. Such a key can be the key of a role or of an attester.
     """
 
     def __init__(
@@ -56,7 +56,7 @@ class Ledger:
         """The object of a role, or of an attester, in Terms.
 
         A role in `attesters` gets the method `attested`. The object of its attester must exist
-        before. A role in `nep413_roles` gets the method `nep413`. Each other name gets the method
+        before. A name in `nep413_roles` gets the method `nep413`. Each other name gets the method
         `ed25519`.
         """
         if name in self.attesters:
@@ -71,8 +71,18 @@ class Ledger:
         return {"spec": "osa", "spec_version": "0.1", "type": doc_type, "agreement_id": self.agreement_id}
 
     def proof(self, name: str, purpose: str, hex_hash: str) -> dict:
-        """The proof of a key for a hash, by the method `ed25519`. The purpose is `document`, `registration` or `attestation`."""
+        """The proof of a key for a hash, by the method of that key: `nep413` or `ed25519`. The purpose is `document`, `registration` or `attestation`."""
+        if name in self.nep413_roles:
+            return self.nep413_proof(name, purpose, hex_hash)
         return {"signature": osa.sign(self.keys[name], osa.signed_message(osa.MARKERS[purpose], hex_hash))}
+
+    def nep413_proof(self, name: str, purpose: str, hex_hash: str, callback_url: str | None = None) -> dict:
+        """A proof of the method `nep413`: the signature of the bytes of NEP-413 for the hash, the purpose and the registry of the Terms."""
+        signed = osa.nep413_proof_bytes(purpose, hex_hash, self.holders["registry"]["id"], callback_url)
+        proof = {"signature": osa.sign(self.keys[name], signed)}
+        if callback_url is not None:
+            proof["callback_url"] = callback_url
+        return proof
 
     def attested_proof(self, role: str, doc_hash: str, approved_at: str) -> dict:
         """The proof of a role that has the method `attested`: the attester writes the evidence and signs the attestation hash."""
@@ -90,20 +100,10 @@ class Ledger:
         attestation_hash = osa.attestation_hash(doc_hash, evidence_hash, role)
         return {"evidence_hash": evidence_hash, "attester_proof": self.proof(self.attesters[role], "attestation", attestation_hash)}
 
-    def nep413_proof(self, role: str, doc_hash: str, callback_url: str | None = None) -> dict:
-        """The proof of a role that has the method `nep413`: the signature of a NEAR wallet for the document and for the registry of the Terms."""
-        signed = osa.nep413_document_bytes(doc_hash, self.holders["registry"]["id"], callback_url)
-        proof = {"signature": osa.sign(self.keys[role], signed)}
-        if callback_url is not None:
-            proof["callback_url"] = callback_url
-        return proof
-
     def document_proof(self, role: str, doc_hash: str, approved_at: str) -> dict:
         """The proof of a role for a document. `approved_at` is for a role that has the method `attested`."""
         if role in self.attesters:
             return self.attested_proof(role, doc_hash, approved_at)
-        if role in self.nep413_roles:
-            return self.nep413_proof(role, doc_hash)
         return self.proof(role, "document", doc_hash)
 
     def registration(self, doc_hash: str, signatures: list, registered_at: str, previous_hash: str | None) -> dict:

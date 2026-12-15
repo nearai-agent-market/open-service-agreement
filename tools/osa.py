@@ -113,9 +113,9 @@ def nep413_signed_bytes(message: str, nonce: bytes, recipient: str, callback_url
     return hashlib.sha256(NEP413_TAG.to_bytes(4, "little") + payload).digest()
 
 
-def nep413_document_bytes(doc_hash: str, recipient: str, callback_url: str | None = None) -> bytes:
-    """The bytes that a wallet signs for a document in the method `nep413` (methods/nep413.md). The recipient is the `id` of the registry."""
-    return nep413_signed_bytes(DOCUMENT_MARKER.decode() + doc_hash, bytes.fromhex(doc_hash), recipient, callback_url)
+def nep413_proof_bytes(purpose: str, hex_hash: str, recipient: str, callback_url: str | None = None) -> bytes:
+    """The bytes that a key signs for a hash and a purpose in the method `nep413` (methods/nep413.md). The recipient is the `id` of the registry."""
+    return nep413_signed_bytes(MARKERS[purpose].decode() + hex_hash, bytes.fromhex(hex_hash), recipient, callback_url)
 
 
 def public_key_bytes(public_key: str) -> bytes:

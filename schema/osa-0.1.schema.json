@@ -136,15 +136,10 @@
         }
       ]
     },
-    "arbiter": {
-      "description": "The object of the arbiter: the object of a role, with a method that the arbiter can have. Only the client and the provider can have the method nep413.",
-      "allOf": [{ "$ref": "#/$defs/party" }],
-      "properties": { "method": { "not": { "const": "nep413" } } }
-    },
     "registry_or_attester": {
-      "description": "The object of the registry or of an attester: the object of a role, with a method that the registry and an attester can have. The methods attested and nep413 have only the purpose document.",
+      "description": "The object of the registry or of an attester: the object of a role, with a method that is not attested. The method attested has only the purpose document.",
       "allOf": [{ "$ref": "#/$defs/party" }],
-      "properties": { "method": { "not": { "enum": ["attested", "nep413"] } } }
+      "properties": { "method": { "not": { "const": "attested" } } }
     },
     "limits": {
       "type": "object",
@@ -260,7 +255,7 @@
         "dispute": {
           "type": "object",
           "properties": {
-            "arbiter": { "$ref": "#/$defs/arbiter" },
+            "arbiter": { "$ref": "#/$defs/party" },
             "rules_hash": { "$ref": "#/$defs/hash" },
             "response_period": { "$ref": "#/$defs/period" },
             "decision_period": { "$ref": "#/$defs/period" },
