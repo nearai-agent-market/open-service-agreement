@@ -48,7 +48,7 @@
       ]
     },
     "ed25519_key": {
-      "description": "The key of a role in the methods ed25519 and nep413: the 32 bytes of an Ed25519 public key in base58. The schema cannot check the key rule of the method (methods/ed25519.md): the bytes decode to a point of the curve, and the point does not have small order.",
+      "description": "The key of a role in the methods ed25519 and nep413: the 32 bytes of an Ed25519 public key in base58. The schema cannot check the key rule of the method (methods/ed25519.md): the bytes decode to a point of the curve, and the point has the order of the base point.",
       "type": "string",
       "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"
     },
@@ -93,11 +93,11 @@
       "additionalProperties": { "$ref": "#/$defs/value" }
     },
     "nep413_proof": {
-      "description": "A proof of the method nep413: the 64 bytes of an Ed25519 signature in base58, and the callbackUrl of the payload when the wallet signed one.",
+      "description": "A proof of the method nep413: the 64 bytes of an Ed25519 signature in base58, and the callbackUrl of the payload when the wallet signed one. The callbackUrl is 1 to 2048 visible ASCII characters, which are the characters U+0021 to U+007E.",
       "type": "object",
       "properties": {
         "signature": { "type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{64,88}$" },
-        "callback_url": { "type": "string", "minLength": 1 }
+        "callback_url": { "type": "string", "pattern": "^[!-~]{1,2048}$" }
       },
       "required": ["signature"],
       "additionalProperties": false

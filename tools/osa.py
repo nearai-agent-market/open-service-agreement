@@ -10,14 +10,17 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-# The marker at the start of a signed message of the method `ed25519` (methods/ed25519.md). It is not written in a record.
+# The marker of each purpose of a proof (section 3.2.1). In the method `ed25519` it is the start of the signed message, and in the
+# method `nep413` it is the start of the text of the message. It is not written in a record.
 DOCUMENT_MARKER = b"osa:document:"
 REGISTRATION_MARKER = b"osa:registration:"
 ATTESTATION_MARKER = b"osa:attestation:"
-# The marker for each purpose of a proof (section 3.2.1).
 MARKERS = {"document": DOCUMENT_MARKER, "registration": REGISTRATION_MARKER, "attestation": ATTESTATION_MARKER}
 # The tag at the start of the bytes of a message of NEP-413. A NEAR wallet signs the SHA-256 hash of those bytes. No transaction of NEAR starts with the tag.
 NEP413_TAG = 2**31 + 413
+# The start of the recipient of each message of the method `nep413`. The `id` of the registry comes after it. With this start, the
+# recipient is not the name of a different service that accepts messages of NEP-413.
+NEP413_RECIPIENT_START = "osa:"
 MAX_INTEGER = 2**53 - 1
 
 # The curve of Ed25519 (RFC 8032, section 5.1): -x^2 + y^2 = 1 + d x^2 y^2 over the integers modulo the prime.
@@ -116,8 +119,9 @@ def nep413_signed_bytes(message: str, nonce: bytes, recipient: str, callback_url
     return hashlib.sha256(NEP413_TAG.to_bytes(4, "little") + payload).digest()
 
 
-def nep413_proof_bytes(purpose: str, hex_hash: str, recipient: str, callback_url: str | None = None) -> bytes:
-    """The bytes that a key signs for a hash and a purpose in the method `nep413` (methods/nep413.md). The recipient is the `id` of the registry."""
+def nep413_proof_bytes(purpose: str, hex_hash: str, registry_id: str, callback_url: str | None = None) -> bytes:
+    """The bytes that a key signs for a hash and a purpose in the method `nep413` (methods/nep413.md). The recipient is the text `osa:` and then the `id` of the registry."""
+    recipient = NEP413_RECIPIENT_START + registry_id
     return nep413_signed_bytes(MARKERS[purpose].decode() + hex_hash, bytes.fromhex(hex_hash), recipient, callback_url)
 
 

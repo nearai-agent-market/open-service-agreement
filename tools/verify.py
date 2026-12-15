@@ -18,6 +18,7 @@ import dataclasses
 import datetime
 import json
 import pathlib
+import re
 import sys
 import zoneinfo
 from collections.abc import Callable
@@ -32,6 +33,8 @@ REGISTRY_KINDS = ("silence", "no_decision", "late", "dormant")
 LIVE_STATES = ("pending", "accepted", "contested", "decided")
 MOMENT_MEMBERS = ("offer_expires_at", "effective_at", "starts_at", "ends_at", "scheduled_at", "issued_at", "registered_at", "approved_at")
 BAD_INPUT = (ValueError, KeyError, TypeError, OverflowError, RecursionError)
+# With the method `nep413` in Terms, the `id` of the registry is in a text that a wallet shows and signs (methods/nep413.md).
+NEP413_REGISTRY_ID = re.compile("[!-~]{1,128}")
 
 
 class Failure(Exception):
@@ -119,7 +122,8 @@ class Method:
     `check_holder` gets the object of a role, or of an attester, in Terms. It raises ValueError when
     the object breaks a rule of the method. `proof_is_valid` gets that object, a proof, the purpose
     of the proof (`document`, `registration` or `attestation`), the hash in hex, and the Terms
-    that have the object.
+    that have the object. `check_terms` gets Terms in which a role or an attester has the method.
+    It raises ValueError when a different member of those Terms breaks a rule of the method.
 
     The method `attested` is not such a method: its check is the check of the proof of the attester
     (`Agreement.proof_is_valid`).
@@ -127,6 +131,7 @@ class Method:
 
     check_holder: Callable[[dict], None]
     proof_is_valid: Callable[[dict, dict, str, str, dict], bool]
+    check_terms: Callable[[dict], None] = lambda terms: None
 
 
 def check_key(holder: dict) -> None:
@@ -150,8 +155,14 @@ def nep413_proof_is_valid(holder: dict, proof: dict, purpose: str, hex_hash: str
     return osa.signature_is_valid(holder["key"], proof["signature"], signed)
 
 
+def check_nep413_terms(terms: dict) -> None:
+    """The rule of the method `nep413` for the `id` of the registry (methods/nep413.md). The `id` is in the recipient of each message."""
+    if not NEP413_REGISTRY_ID.fullmatch(terms["registry"]["id"]):
+        raise ValueError("registry.id: the id is not 1 to 128 visible ASCII characters")
+
+
 ED25519 = Method(check_key, ed25519_proof_is_valid)
-NEP413 = Method(check_key, nep413_proof_is_valid)
+NEP413 = Method(check_key, nep413_proof_is_valid, check_nep413_terms)
 
 
 def role_holder(role: str, terms: dict) -> dict:
@@ -383,10 +394,10 @@ class Agreement:
         attestation_hash = osa.attestation_hash(hex_hash, proof["evidence_hash"], role)
         return self.proof_is_valid(role, holder["attester"], proof["attester_proof"], "attestation", attestation_hash, terms)
 
-    def check_holder(self, name: str, holder: dict) -> None:
-        """Check the object of a role, or of an attester, by the rules of its method."""
+    def check_holder(self, name: str, holder: dict, terms: dict) -> None:
+        """Check the object of a role, or of an attester, by the rules of its method. `terms` are the Terms that have the object."""
         if holder["method"] == "attested":
-            self.check_holder(f"{name}.attester", holder["attester"])
+            self.check_holder(f"{name}.attester", holder["attester"], terms)
             return
         method = self.methods.get(holder["method"])
         require(method is not None, f"{name}.method: the script cannot check the method {holder['method']}")
@@ -394,6 +405,10 @@ class Agreement:
             method.check_holder(holder)
         except ValueError as error:
             raise Failure(f"{name}.{error}") from None
+        try:
+            method.check_terms(terms)
+        except ValueError as error:
+            raise Failure(f"{error}, and {name} has the method {holder['method']}") from None
 
     # Terms
 
@@ -414,7 +429,7 @@ class Agreement:
         if "dispute" in document:
             holders["dispute.arbiter"] = document["dispute"]["arbiter"]
         for name, holder in holders.items():
-            self.check_holder(name, holder)
+            self.check_holder(name, holder, document)
         try:
             zoneinfo.ZoneInfo(document["term"]["timezone"])
         except (zoneinfo.ZoneInfoNotFoundError, ValueError):

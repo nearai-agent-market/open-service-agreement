@@ -156,6 +156,15 @@ def layer_method_of(*roles: str):
     return change
 
 
+def registry_id_of(registry_id: str):
+    """Terms where the registry has this `id`."""
+
+    def change(terms: dict, ledger: build.Ledger) -> None:
+        terms["registry"]["id"] = registry_id
+
+    return change
+
+
 def attester_method_of(role: str, method: str):
     """Terms where the attester of the role has this method."""
 
@@ -1238,6 +1247,8 @@ class Nep413(Case):
         "http://localhost:3000": "zzZQ/GwAjrZVrTIFlvmmQbDQHllfzrr8urVWHaRt5cPfcXaCSZo35c5LDpPpTKivR6BxLyb3lcPM0FfCW5lcBQ==",
     }
     CALLBACK = "https://registry.example/signed"
+    # The recipient of each message, with the registry of the Terms of the tests.
+    RECIPIENT = "osa:registry.example"
 
     def accepted_job(self, scenario: Scenario) -> dict:
         charge = scenario.job()
@@ -1281,7 +1292,7 @@ class Nep413(Case):
         for purpose, count in counts.items():
             with self.subTest(purpose=purpose):
                 message = f"osa:{purpose}:{hex_hash}".encode()
-                start = bytes.fromhex("9d010080") + bytes.fromhex(count) + message + bytes.fromhex(hex_hash) + bytes.fromhex("10000000") + b"registry.example"
+                start = bytes.fromhex("9d010080") + bytes.fromhex(count) + message + bytes.fromhex(hex_hash) + bytes.fromhex("14000000") + b"osa:registry.example"
                 self.assertEqual(osa.nep413_proof_bytes(purpose, hex_hash, "registry.example"), hashlib.sha256(start + b"\x00").digest())
                 with_callback = start + b"\x01" + bytes.fromhex("1f000000") + self.CALLBACK.encode()
                 self.assertEqual(osa.nep413_proof_bytes(purpose, hex_hash, "registry.example", self.CALLBACK), hashlib.sha256(with_callback).digest())
@@ -1304,11 +1315,40 @@ class Nep413(Case):
         self.accepted_job(scenario)
         self.assertPasses(scenario)
 
+    def test_a_proof_for_the_bytes_that_a_test_makes(self) -> None:
+        """The message, the nonce and the recipient that the tests of refused records change one by one."""
+        scenario, record = self.note()
+        doc_hash = record["document_hash"]
+        signed = osa.nep413_signed_bytes("osa:document:" + doc_hash, bytes.fromhex(doc_hash), self.RECIPIENT)
+        self.assertPasses(self.with_proof(scenario, record, self.signed_by_the_client(scenario, signed)))
+
+    def test_the_recipient_has_the_id_of_the_registry_of_the_terms(self) -> None:
+        scenario = self.scenario(registry_id_of("other-registry.example"), nep413_roles=("client",))
+        self.assertEqual(scenario.terms["document"]["registry"]["id"], "other-registry.example")
+        self.accepted_job(scenario)
+        self.assertPasses(scenario)
+
+    def test_the_longest_id_of_the_registry(self) -> None:
+        scenario = self.scenario(registry_id_of("r" * 128), nep413_roles=("client",))
+        self.accepted_job(scenario)
+        self.assertPasses(scenario)
+
+    def test_an_id_of_the_registry_that_is_not_ascii_when_no_one_has_the_method(self) -> None:
+        scenario = self.scenario(registry_id_of("реєстр.example"))
+        scenario.job()
+        self.assertPasses(scenario)
+
     def test_a_proof_with_a_callback_url(self) -> None:
         scenario, record = self.note()
         proof = scenario.ledger.nep413_proof("client", "document", record["document_hash"], self.CALLBACK)
         self.assertEqual(sorted(proof), ["callback_url", "signature"])
         self.assertPasses(self.with_proof(scenario, record, proof))
+
+    def test_the_longest_callback_url(self) -> None:
+        scenario, record = self.note()
+        callback_url = self.CALLBACK + "/" + "a" * (2047 - len(self.CALLBACK))
+        self.assertEqual(len(callback_url), 2048)
+        self.assertPasses(self.with_proof(scenario, record, scenario.ledger.nep413_proof("client", "document", record["document_hash"], callback_url)))
 
     def test_an_arbiter_with_the_method_nep413(self) -> None:
         scenario = self.scenario(with_dispute, nep413_roles=("arbiter",))
@@ -1363,13 +1403,48 @@ class Nep413(Case):
         self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof is not valid")
 
     def test_a_signature_for_a_different_recipient(self) -> None:
-        scenario, record = self.note()
-        proof = self.signed_by_the_client(scenario, osa.nep413_proof_bytes("document", record["document_hash"], "other.example"))
+        """The first recipient is the `id` of the registry with no `osa:` before it: the name that a different service can have."""
+        for recipient in ("registry.example", "osa:other.example", "OSA:registry.example", "osa:registry.example ", "osa:osa:registry.example"):
+            with self.subTest(recipient=recipient):
+                scenario, record = self.note()
+                doc_hash = record["document_hash"]
+                signed = osa.nep413_signed_bytes("osa:document:" + doc_hash, bytes.fromhex(doc_hash), recipient)
+                self.assertFails(self.with_proof(scenario, record, self.signed_by_the_client(scenario, signed)), "record 2: the client proof is not valid")
+
+    def test_a_signature_for_a_registry_that_the_terms_do_not_name(self) -> None:
+        scenario = self.scenario(registry_id_of("other-registry.example"), nep413_roles=("client",))
+        record = scenario.event("note", "client", OPENED)
+        proof = self.signed_by_the_client(scenario, osa.nep413_proof_bytes("document", record["document_hash"], "registry.example"))
         self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof is not valid")
+
+    def test_an_id_of_the_registry_that_a_wallet_does_not_show_in_one_way(self) -> None:
+        ids = {
+            "not ASCII": "реєстр.example",
+            "a space": "registry example",
+            "a line break": "registry.example\nosa:other.example",
+            "a control character": "registry.example\u0000",
+            "129 characters": "r" * 129,
+        }
+        for name, registry_id in ids.items():
+            with self.subTest(id=name):
+                scenario = self.scenario(registry_id_of(registry_id), nep413_roles=("client",))
+                self.assertFails(scenario, "record 1: registry.id: the id is not 1 to 128 visible ASCII characters, and parties.client has the method nep413")
+
+    def test_such_an_id_of_the_registry_with_each_holder_of_the_method(self) -> None:
+        holders = {
+            "parties.provider": {"nep413_roles": ("provider",)},
+            "dispute.arbiter": {"nep413_roles": ("arbiter",)},
+            "registry": {"nep413_roles": ("registry",)},
+            "parties.client.attester": {"attesters": {"client": "sso"}, "nep413_roles": ("sso",)},
+        }
+        for name, options in holders.items():
+            with self.subTest(holder=name):
+                scenario = self.scenario(with_dispute, registry_id_of("реєстр.example"), **options)
+                self.assertFails(scenario, f"record 1: registry.id: the id is not 1 to 128 visible ASCII characters, and {name} has the method nep413")
 
     def test_a_signature_with_a_different_nonce(self) -> None:
         scenario, record = self.note()
-        signed = osa.nep413_signed_bytes("osa:document:" + record["document_hash"], bytes(32), "registry.example")
+        signed = osa.nep413_signed_bytes("osa:document:" + record["document_hash"], bytes(32), self.RECIPIENT)
         self.assertFails(self.with_proof(scenario, record, self.signed_by_the_client(scenario, signed)), "record 2: the client proof is not valid")
 
     def test_a_signature_with_a_different_message(self) -> None:
@@ -1377,13 +1452,13 @@ class Nep413(Case):
             with self.subTest(start=start):
                 scenario, record = self.note()
                 doc_hash = record["document_hash"]
-                signed = osa.nep413_signed_bytes(start + doc_hash, bytes.fromhex(doc_hash), "registry.example")
+                signed = osa.nep413_signed_bytes(start + doc_hash, bytes.fromhex(doc_hash), self.RECIPIENT)
                 self.assertFails(self.with_proof(scenario, record, self.signed_by_the_client(scenario, signed)), "record 2: the client proof is not valid")
 
     def test_a_signature_of_the_payload_and_not_of_its_hash(self) -> None:
         scenario, record = self.note()
         doc_hash = record["document_hash"]
-        payload = osa.borsh_string("osa:document:" + doc_hash) + bytes.fromhex(doc_hash) + osa.borsh_string("registry.example") + b"\x00"
+        payload = osa.borsh_string("osa:document:" + doc_hash) + bytes.fromhex(doc_hash) + osa.borsh_string(self.RECIPIENT) + b"\x00"
         proof = self.signed_by_the_client(scenario, osa.NEP413_TAG.to_bytes(4, "little") + payload)
         self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof is not valid")
 
@@ -1396,6 +1471,7 @@ class Nep413(Case):
         """The check of the signature is that of the method `ed25519`, so a library alone is not sufficient here also."""
         scenario, record = self.note()
         signed = osa.nep413_proof_bytes("document", record["document_hash"], "registry.example")
+        self.assertPasses(self.with_proof(scenario, record, self.signed_by_the_client(scenario, signed)))
         proof = {"signature": signature_for_one_form_of_the_equation(scenario.ledger.keys["client"], signed)}
         self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof is not valid")
 
@@ -1424,6 +1500,20 @@ class Nep413(Case):
         scenario, record = self.note()
         proof = {**scenario.ledger.nep413_proof("client", "document", record["document_hash"]), "callback_url": ""}
         self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof: callback_url:")
+
+    def test_a_callback_url_that_a_wallet_does_not_sign_in_one_way(self) -> None:
+        """The key signed each of these URLs, so the proof fails only for the characters or the length of the URL."""
+        urls = {
+            "not ASCII": "https://реєстр.example/signed",
+            "a space": self.CALLBACK + " here",
+            "a line break": self.CALLBACK + "\n",
+            "2049 characters": self.CALLBACK + "/" + "a" * (2048 - len(self.CALLBACK)),
+        }
+        for name, callback_url in urls.items():
+            with self.subTest(url=name):
+                scenario, record = self.note()
+                proof = scenario.ledger.nep413_proof("client", "document", record["document_hash"], callback_url)
+                self.assertFails(self.with_proof(scenario, record, proof), "record 2: the client proof: callback_url:")
 
     def test_a_proof_with_one_more_member(self) -> None:
         scenario, record = self.note()
@@ -2514,6 +2604,7 @@ class Schema(unittest.TestCase):
         in_base64 = base64.b64encode(osa.b58decode(proof["signature"])).decode()
         verify.validate(proof, "nep413_proof")
         verify.validate({**proof, "callback_url": "https://registry.example/signed"}, "nep413_proof")
+        verify.validate({**proof, "callback_url": "https://registry.example/" + "a" * 2023}, "nep413_proof")
         for bad in (
             {},
             {"callback_url": "https://registry.example/signed"},
@@ -2523,6 +2614,10 @@ class Schema(unittest.TestCase):
             {"signature": proof["signature"][:63]},
             {**proof, "callback_url": ""},
             {**proof, "callback_url": ["https://registry.example/signed"]},
+            {**proof, "callback_url": "https://registry.example/signed here"},
+            {**proof, "callback_url": "https://registry.example/signed\n"},
+            {**proof, "callback_url": "https://реєстр.example/signed"},
+            {**proof, "callback_url": "https://registry.example/" + "a" * 2024},
             {**proof, "nonce": "ab" * 32},
             {**proof, "recipient": "registry.example"},
             {**proof, "public_key": "ed25519:" + output["records"][0]["document"]["parties"]["client"]["key"]},

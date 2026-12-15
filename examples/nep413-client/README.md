@@ -54,9 +54,9 @@ For the fourth record, the product gives these values to the wallet:
 |---|---|
 | `message` | `osa:document:7a39296057100133f9c647ee1132f6d9c68f0b40dd4720de83457ddeb1c7ecde` |
 | `nonce` | the 32 bytes of the hash `7a39296057100133f9c647ee1132f6d9c68f0b40dd4720de83457ddeb1c7ecde` |
-| `recipient` | `registry.example` |
+| `recipient` | `osa:registry.example` |
 
-The hash is the document hash of the `accept` Event, and the recipient is the `id` of the registry in the Terms. The wallet makes the payload of NEP-413 from these values and signs its SHA-256 hash, `dfeaa80dbcccc5720676de57aba45461a924d9821cf0a8ace23787667b4dbb3d`. The [description of the method](../../methods/nep413.md#the-check) shows each byte of that payload.
+The hash is the document hash of the `accept` Event, and the recipient is the text `osa:` and then the `id` of the registry in the Terms. The wallet makes the payload of NEP-413 from these values. It signs the SHA-256 hash of the tag of NEP-413 and the payload, `d13400eeb4e1d665b1673ab149e8d03e19d02f435659a8ab5c58354ff1c89ff9`. The [description of the method](../../methods/nep413.md#the-check) shows each of those bytes.
 
 The entry of the client in the fourth record:
 
@@ -64,7 +64,7 @@ The entry of the client in the fourth record:
 {
   "role": "client",
   "proof": {
-    "signature": "AtrVLZPFQCCeKhZBatKX7qzYk9dUabpeoMcjWCQm4L9AWVjECtLKjKnSa41WM8utcYBfLrE7xuLmjrBy3JViQiz"
+    "signature": "4N4CkyPvZ2Uc1XJWzXwTmcfeQre8aBgqJgN2KKAZvwUZLeg6jLxQM96WQgqbCyBzG1tE5EmwvE2TzDUVrbELQmbx"
   }
 }
 ```
