@@ -146,7 +146,8 @@ The part of the Terms that makes a dispute possible:
   "dispute": {
     "arbiter": {
       "id": "arbiter.example",
-      "public_key": "ed25519:HgdfkzvMgwQNcGCHxQhgvB93d2TCXj2LHse3K3qrvpb"
+      "method": "ed25519",
+      "key": "HgdfkzvMgwQNcGCHxQhgvB93d2TCXj2LHse3K3qrvpb"
     },
     "response_period": { "unit": "day", "count": 2 },
     "decision_period": { "unit": "day", "count": 3 },

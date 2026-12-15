@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build the records of the examples from fixed test keys, so that each build gives the same bytes."""
+import copy
 import hashlib
 import json
 import pathlib
@@ -12,6 +13,7 @@ EXAMPLES = pathlib.Path(__file__).resolve().parent.parent / "examples"
 SEED = "osa-0.1-example"
 SIGNERS = {"terms": ["client", "provider"], "charge": ["provider"]}
 ROLES = ("client", "provider", "arbiter", "registry")
+CLIENT_ID = "registry.example/users/alice"
 
 
 def test_key(name: str, seed: str = SEED) -> Ed25519PrivateKey:
@@ -28,60 +30,132 @@ def file_entry(folder: pathlib.Path, name: str, media_type: str) -> dict:
 
 
 class Ledger:
-    """The records of one agreement. It signs for each role and it registers as the registry does."""
+    """The records of one agreement. It signs for each role and it registers as the registry does.
 
-    def __init__(self, agreement_id: str, seed: str = SEED) -> None:
+    `attesters` gives the roles that have no key. For each such role, it names the key of the
+    attester that makes the proofs of the role. The keys in `nep413_roles` sign by the method
+    `nep413`. Such a key can be the key of a role or of an attester.
+    """
+
+    def __init__(
+        self, agreement_id: str, seed: str = SEED, attesters: dict[str, str] | None = None, nep413_roles: tuple[str, ...] = ()
+    ) -> None:
         self.agreement_id = agreement_id
+        self.seed = seed
         self.keys = {role: test_key(role, seed) for role in ROLES}
+        self.attesters = attesters or {}
+        self.nep413_roles = nep413_roles
+        self.holders: dict[str, dict] = {}
         self.records: list[dict] = []
+        self.evidence: dict[str, dict] = {}
 
     def public_key(self, role: str) -> str:
         return osa.public_key_text(self.keys[role])
 
+    def holder(self, name: str, holder_id: str) -> dict:
+        """The object of a role, or of an attester, in Terms.
+
+        A role in `attesters` gets the method `attested`. The object of its attester must exist
+        before. A name in `nep413_roles` gets the method `nep413`. Each other name gets the method
+        `ed25519`.
+        """
+        if name in self.attesters:
+            holder = {"id": holder_id, "method": "attested", "attester": copy.deepcopy(self.holders[self.attesters[name]])}
+        else:
+            method = "nep413" if name in self.nep413_roles else "ed25519"
+            holder = {"id": holder_id, "method": method, "key": self.public_key(name)}
+        self.holders[name] = holder
+        return holder
+
     def header(self, doc_type: str) -> dict:
         return {"spec": "osa", "spec_version": "0.1", "type": doc_type, "agreement_id": self.agreement_id}
 
-    def registration(self, doc_hash: str, registered_at: str, previous_hash: str | None) -> dict:
-        """Sign a registration. `previous_hash` is None for the first record of the agreement."""
-        registration_hash = osa.registration_hash(doc_hash, registered_at, previous_hash)
+    def proof(self, name: str, purpose: str, hex_hash: str) -> dict:
+        """The proof of a key for a hash, by the method of that key: `nep413` or `ed25519`. The purpose is `document`, `registration` or `attestation`."""
+        if name in self.nep413_roles:
+            return self.nep413_proof(name, purpose, hex_hash)
+        return {"signature": osa.sign(self.keys[name], osa.signed_message(osa.MARKERS[purpose], hex_hash))}
+
+    def nep413_proof(self, name: str, purpose: str, hex_hash: str, callback_url: str | None = None) -> dict:
+        """A proof of the method `nep413`: the signature of the bytes of NEP-413 for the hash, the purpose and the registry of the Terms."""
+        signed = osa.nep413_proof_bytes(purpose, hex_hash, self.holders["registry"]["id"], callback_url)
+        proof = {"signature": osa.sign(self.keys[name], signed)}
+        if callback_url is not None:
+            proof["callback_url"] = callback_url
+        return proof
+
+    def attested_proof(self, role: str, doc_hash: str, approved_at: str) -> dict:
+        """The proof of a role that has the method `attested`: the attester writes the evidence and signs the attestation hash."""
+        evidence = {
+            "salt": test_salt(f"evidence/{role}/{doc_hash}", self.seed),
+            "document_hash": doc_hash,
+            "role": role,
+            "id": self.holders[role]["id"],
+            "authenticated_by": ["password", "email_code"],
+            "approved_at": approved_at,
+            "extensions": {},
+        }
+        evidence_hash = osa.document_hash(evidence)
+        self.evidence[evidence_hash] = evidence
+        attestation_hash = osa.attestation_hash(doc_hash, evidence_hash, role)
+        return {"evidence_hash": evidence_hash, "attester_proof": self.proof(self.attesters[role], "attestation", attestation_hash)}
+
+    def document_proof(self, role: str, doc_hash: str, approved_at: str) -> dict:
+        """The proof of a role for a document. `approved_at` is for a role that has the method `attested`."""
+        if role in self.attesters:
+            return self.attested_proof(role, doc_hash, approved_at)
+        return self.proof(role, "document", doc_hash)
+
+    def registration(self, doc_hash: str, signatures: list, registered_at: str, previous_hash: str | None) -> dict:
+        """Register a document that has these proofs. `previous_hash` is None for the first record of the agreement."""
+        registration_hash = osa.registration_hash(doc_hash, signatures, registered_at, previous_hash)
         registration = {"hash": registration_hash}
         if previous_hash is not None:
             registration["previous_hash"] = previous_hash
         registration["registered_at"] = registered_at
-        registration["signature"] = osa.sign_registration(self.keys["registry"], registration_hash)
+        registration["proof"] = self.proof("registry", "registration", registration_hash)
         return registration
 
-    def record(self, document: dict, registered_at: str, previous_hash: str | None, roles: list[str] | None = None) -> dict:
-        """Sign a document and its registration. The record is not added to the ledger."""
+    def record(
+        self, document: dict, registered_at: str, previous_hash: str | None, roles: list[str] | None = None, approved_at: str | None = None
+    ) -> dict:
+        """Sign a document and its registration. The record is not added to the ledger.
+
+        `approved_at` is the time when a role with no key approved the document. The default is
+        `issued_at`, or the registration time for Terms.
+        """
         doc_hash = osa.document_hash(document)
         roles = roles or SIGNERS.get(document["type"]) or [document["issued_by"]]
+        approved_at = approved_at or document.get("issued_at", registered_at)
+        signatures = [{"role": role, "proof": self.document_proof(role, doc_hash, approved_at)} for role in roles]
         return {
             "document": document,
             "document_hash": doc_hash,
-            "signatures": [{"role": role, "signature": osa.sign_document(self.keys[role], doc_hash)} for role in roles],
-            "registration": self.registration(doc_hash, registered_at, previous_hash),
+            "signatures": signatures,
+            "registration": self.registration(doc_hash, signatures, registered_at, previous_hash),
         }
 
     def last_hash(self) -> str | None:
         """The registration hash of the last record, or None when the ledger has no record."""
         return self.records[-1]["registration"]["hash"] if self.records else None
 
-    def register(self, document: dict, registered_at: str, roles: list[str] | None = None) -> dict:
+    def register(self, document: dict, registered_at: str, roles: list[str] | None = None, approved_at: str | None = None) -> dict:
         """Add the record to the end of the chain: its registration names the last registration."""
-        record = self.record(document, registered_at, self.last_hash(), roles)
+        record = self.record(document, registered_at, self.last_hash(), roles, approved_at)
         self.records.append(record)
         return record
 
 
-def audit_terms(ledger: Ledger, brief_hash: str) -> dict:
+def audit_terms(ledger: Ledger, brief_hash: str, client_id: str = CLIENT_ID) -> dict:
+    registry = ledger.holder("registry", "registry.example")
     return {
         **ledger.header("terms"),
         "version": 1,
         "offer_expires_at": "2027-01-12T08:00:00Z",
         "effective_at": "2027-01-11T08:00:00Z",
         "parties": {
-            "client": {"id": "registry.example/users/alice", "public_key": ledger.public_key("client")},
-            "provider": {"id": "registry.example/agents/auditor", "public_key": ledger.public_key("provider")},
+            "client": ledger.holder("client", client_id),
+            "provider": ledger.holder("provider", "registry.example/agents/auditor"),
         },
         "brief_hash": brief_hash,
         "asset": {"id": "USDC", "decimals": 6},
@@ -106,14 +180,18 @@ def audit_terms(ledger: Ledger, brief_hash: str) -> dict:
             "notice_period": {"unit": "day", "count": 1},
             "dormancy_period": {"unit": "day", "count": 7},
         },
-        "registry": {"id": "registry.example", "public_key": ledger.public_key("registry")},
+        "registry": registry,
         "extensions": {},
     }
 
 
-def audit_job(folder: pathlib.Path, agreement_id: str, open_id: str, charge_id: str):
-    """The first three records of both examples: the Terms, the `open` event and the Charge."""
-    ledger = Ledger(agreement_id)
+def audit_job(folder: pathlib.Path, agreement_id: str, open_id: str, charge_id: str, client_id: str = CLIENT_ID, **role_methods):
+    """The first three records of each example: the Terms, the `open` event and the Charge.
+
+    `role_methods` gives the roles that do not have the method `ed25519`: the `attesters` or the
+    `nep413_roles` of the ledger.
+    """
+    ledger = Ledger(agreement_id, **role_methods)
     brief = {
         "salt": test_salt("brief"),
         "title": "Site audit of example.com",
@@ -121,7 +199,7 @@ def audit_job(folder: pathlib.Path, agreement_id: str, open_id: str, charge_id: 
         "files": [file_entry(folder, "pages.csv", "text/csv")],
     }
     brief_hash = osa.document_hash(brief)
-    terms = ledger.register(audit_terms(ledger, brief_hash), "2027-01-11T07:50:03Z")
+    terms = ledger.register(audit_terms(ledger, brief_hash, client_id), "2027-01-11T07:50:03Z", approved_at="2027-01-11T07:49:40Z")
 
     open_event = ledger.register(
         {
@@ -211,8 +289,61 @@ def silent_acceptance() -> tuple[pathlib.Path, dict]:
     return folder, {"records": ledger.records, "manifests": manifests}
 
 
+def attested_client() -> tuple[pathlib.Path, dict]:
+    """The job of the first example, but the client has no key: the registry is its attester."""
+    folder = EXAMPLES / "attested-client"
+    ledger, terms, charge, manifests = audit_job(
+        folder,
+        "6c2e8a4f-0b1d-4c3e-9a5f-7d8e9f0a1b2c",
+        "1f3a5c7e-9b2d-4f6a-8c0e-2a4c6e8f0b1d",
+        "9d7b5f3a-1c2e-4a6c-8e0f-b2d4f6a8c0e2",
+        attesters={"client": "registry"},
+    )
+    ledger.register(
+        {
+            **ledger.header("event"),
+            "event_id": "4b6d8f0a-2c4e-4a6c-8e1f-3a5c7e9b1d2f",
+            "terms_hash": terms["document_hash"],
+            "kind": "accept",
+            "issued_by": "client",
+            "issued_at": "2027-01-13T07:15:00Z",
+            "charge_hash": charge["document_hash"],
+            "extensions": {},
+        },
+        "2027-01-13T07:15:02Z",
+    )
+    return folder, {"records": ledger.records, "manifests": manifests, "evidence": ledger.evidence}
+
+
+def nep413_client() -> tuple[pathlib.Path, dict]:
+    """The job of the first example, but the client signs with a NEAR wallet, by the method `nep413`."""
+    folder = EXAMPLES / "nep413-client"
+    ledger, terms, charge, manifests = audit_job(
+        folder,
+        "2b7d9f1c-4e6a-4c8e-a0b2-d4f6a8c0e2a4",
+        "7c9e1a3b-5d7f-4b9d-8f1a-3c5e7a9b1d3f",
+        "e1a3c5d7-9f1b-4d3f-b5a7-c9e1a3b5d7f9",
+        client_id="alice.near",
+        nep413_roles=("client",),
+    )
+    ledger.register(
+        {
+            **ledger.header("event"),
+            "event_id": "5f7a9c1e-3b5d-4f7a-9c1e-3a5c7e9a1c3e",
+            "terms_hash": terms["document_hash"],
+            "kind": "accept",
+            "issued_by": "client",
+            "issued_at": "2027-01-13T07:15:00Z",
+            "charge_hash": charge["document_hash"],
+            "extensions": {},
+        },
+        "2027-01-13T07:15:02Z",
+    )
+    return folder, {"records": ledger.records, "manifests": manifests}
+
+
 def main() -> None:
-    for build in (single_job, silent_acceptance):
+    for build in (single_job, silent_acceptance, attested_client, nep413_client):
         folder, output = build()
         (folder / "records.json").write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(folder.name)

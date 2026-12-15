@@ -1,5 +1,6 @@
 import calendar
 import datetime
+import functools
 import hashlib
 import json
 import zoneinfo
@@ -9,10 +10,17 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-KEY_PREFIX = "ed25519:"
-# The marker at the start of a signed message (section 3.2). It is not written in a record.
+# The marker of each purpose of a proof (section 3.2.1). In the method `ed25519` it is the start of the signed message, and in the
+# method `nep413` it is the start of the text of the message. It is not written in a record.
 DOCUMENT_MARKER = b"osa:document:"
 REGISTRATION_MARKER = b"osa:registration:"
+ATTESTATION_MARKER = b"osa:attestation:"
+MARKERS = {"document": DOCUMENT_MARKER, "registration": REGISTRATION_MARKER, "attestation": ATTESTATION_MARKER}
+# The tag at the start of the bytes of a message of NEP-413. A NEAR wallet signs the SHA-256 hash of those bytes. No transaction of NEAR starts with the tag.
+NEP413_TAG = 2**31 + 413
+# The start of the recipient of each message of the method `nep413`. The `id` of the registry comes after it. With this start, the
+# recipient is not the name of a different service that accepts messages of NEP-413.
+NEP413_RECIPIENT_START = "osa:"
 MAX_INTEGER = 2**53 - 1
 
 # The curve of Ed25519 (RFC 8032, section 5.1): -x^2 + y^2 = 1 + d x^2 y^2 over the integers modulo the prime.
@@ -20,6 +28,8 @@ FIELD_PRIME = 2**255 - 19
 CURVE_D = -121665 * pow(121666, -1, FIELD_PRIME) % FIELD_PRIME
 SQRT_OF_MINUS_ONE = pow(2, (FIELD_PRIME - 1) // 4, FIELD_PRIME)
 NEUTRAL_POINT = (0, 1)
+# The order of the base point. A key that follows the key rule has this order, and so has the point R of a signature that the check accepts (methods/ed25519.md).
+BASE_POINT_ORDER = 2**252 + 27742317777372353535851937790883648493
 Point = tuple[int, int]
 
 MOMENT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -78,19 +88,46 @@ def document_hash(document) -> str:
     return sha256_hex(canonical(document))
 
 
-def registration_hash(doc_hash: str, registered_at: str, previous_hash: str | None = None) -> str:
-    """The hash of a registration. The first registration of an agreement has no `previous_hash`."""
-    members = {"document_hash": doc_hash, "registered_at": registered_at}
+def signatures_hash(signatures: list) -> str:
+    """The hash of the list `signatures` of a record (section 3.3)."""
+    return sha256_hex(canonical(signatures))
+
+
+def registration_hash(doc_hash: str, signatures: list, registered_at: str, previous_hash: str | None = None) -> str:
+    """The hash of the registration of a document that has this list `signatures`. The first registration of an agreement has no `previous_hash`."""
+    members = {"document_hash": doc_hash, "registered_at": registered_at, "signatures_hash": signatures_hash(signatures)}
     if previous_hash is not None:
         members["previous_hash"] = previous_hash
     return document_hash(members)
 
 
+def attestation_hash(doc_hash: str, evidence_hash: str, role: str) -> str:
+    """The hash that the attester of a role signs, in the method `attested` (methods/attested.md)."""
+    return document_hash({"document_hash": doc_hash, "evidence_hash": evidence_hash, "role": role})
+
+
+def borsh_string(text: str) -> bytes:
+    """A string in Borsh: the count of its UTF-8 bytes in 4 bytes, the lowest byte first, then the bytes."""
+    data = text.encode("utf-8")
+    return len(data).to_bytes(4, "little") + data
+
+
+def nep413_signed_bytes(message: str, nonce: bytes, recipient: str, callback_url: str | None = None) -> bytes:
+    """The 32 bytes that a NEAR wallet signs for a message (NEP-413): SHA-256 of the tag and of the payload in Borsh. The nonce is 32 bytes."""
+    payload = borsh_string(message) + nonce + borsh_string(recipient)
+    payload += b"\x00" if callback_url is None else b"\x01" + borsh_string(callback_url)
+    return hashlib.sha256(NEP413_TAG.to_bytes(4, "little") + payload).digest()
+
+
+def nep413_proof_bytes(purpose: str, hex_hash: str, registry_id: str, callback_url: str | None = None) -> bytes:
+    """The bytes that a key signs for a hash and a purpose in the method `nep413` (methods/nep413.md). The recipient is the text `osa:` and then the `id` of the registry."""
+    recipient = NEP413_RECIPIENT_START + registry_id
+    return nep413_signed_bytes(MARKERS[purpose].decode() + hex_hash, bytes.fromhex(hex_hash), recipient, callback_url)
+
+
 def public_key_bytes(public_key: str) -> bytes:
     """Return the 32 bytes of a public key, or raise ValueError when the text is not such a key."""
-    if not public_key.startswith(KEY_PREFIX):
-        raise ValueError("a public key starts with ed25519:")
-    data = b58decode(public_key.removeprefix(KEY_PREFIX))
+    data = b58decode(public_key)
     if len(data) != 32:
         raise ValueError("an Ed25519 public key is 32 bytes long")
     return data
@@ -115,47 +152,78 @@ def decode_point(data: bytes) -> Point | None:
     return x, y
 
 
+def _extended(point: Point) -> tuple[int, int, int, int]:
+    """The point in the coordinates (X, Y, Z, T) of RFC 8032, section 5.1.4, where x = X/Z, y = Y/Z and x*y = T/Z."""
+    x, y = point
+    return x, y, 1, x * y % FIELD_PRIME
+
+
+def _add_extended(first: tuple[int, int, int, int], second: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    """The sum of two points in those coordinates. The formula has no special case, also for a point plus itself, and it has no division."""
+    x1, y1, z1, t1 = first
+    x2, y2, z2, t2 = second
+    a = (y1 - x1) * (y2 - x2) % FIELD_PRIME
+    b = (y1 + x1) * (y2 + x2) % FIELD_PRIME
+    c = 2 * t1 * t2 * CURVE_D % FIELD_PRIME
+    d = 2 * z1 * z2 % FIELD_PRIME
+    e, f, g, h = b - a, d - c, d + c, b + a
+    return e * f % FIELD_PRIME, g * h % FIELD_PRIME, f * g % FIELD_PRIME, e * h % FIELD_PRIME
+
+
+def _affine(point: tuple[int, int, int, int]) -> Point:
+    x, y, z, _ = point
+    inverse = pow(z, -1, FIELD_PRIME)
+    return x * inverse % FIELD_PRIME, y * inverse % FIELD_PRIME
+
+
 def add_points(first: Point, second: Point) -> Point:
-    """The sum of two points of the curve. The formula has no special case, also for a point plus itself."""
-    (x1, y1), (x2, y2) = first, second
-    product = CURVE_D * x1 * x2 * y1 * y2 % FIELD_PRIME
-    x = (x1 * y2 + x2 * y1) * pow(1 + product, -1, FIELD_PRIME) % FIELD_PRIME
-    y = (y1 * y2 + x1 * x2) * pow(1 - product, -1, FIELD_PRIME) % FIELD_PRIME
-    return x, y
+    """The sum of two points of the curve."""
+    return _affine(_add_extended(_extended(first), _extended(second)))
 
 
 def multiply_point(point: Point, times: int) -> Point:
     """The point added to itself `times` times. Zero times gives the neutral element."""
-    result = NEUTRAL_POINT
+    result, addend = _extended(NEUTRAL_POINT), _extended(point)
     while times:
         if times & 1:
-            result = add_points(result, point)
-        point = add_points(point, point)
+            result = _add_extended(result, addend)
+        addend = _add_extended(addend, addend)
         times >>= 1
-    return result
+    return _affine(result)
+
+
+@functools.lru_cache(maxsize=1024)
+def has_base_point_order(data: bytes) -> bool:
+    """True when the 32 bytes decode to a point that has the order of the base point.
+
+    Such a point is not the neutral element, and the order times the point is the neutral
+    element. The result is kept, because the records of an agreement have the same keys many times.
+    """
+    point = decode_point(data)
+    return point is not None and point != NEUTRAL_POINT and multiply_point(point, BASE_POINT_ORDER) == NEUTRAL_POINT
 
 
 def check_public_key(public_key: str) -> None:
-    """Raise ValueError when the key breaks the key rule of section 3.2."""
-    point = decode_point(public_key_bytes(public_key))
-    if point is None:
+    """Raise ValueError when the key breaks the key rule (methods/ed25519.md). The methods `ed25519` and `nep413` have this rule."""
+    data = public_key_bytes(public_key)
+    if decode_point(data) is None:
         raise ValueError("the public key does not decode to a point of the curve")
-    if multiply_point(point, 8) == NEUTRAL_POINT:
-        raise ValueError("the public key is a point of small order")
+    if not has_base_point_order(data):
+        raise ValueError("the public key does not have the order of the base point")
 
 
 def public_key_text(private_key: Ed25519PrivateKey) -> str:
     raw = private_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-    return KEY_PREFIX + b58encode(raw)
+    return b58encode(raw)
 
 
 def signed_message(marker: bytes, hex_hash: str) -> bytes:
-    """The bytes that a signature of the OSA scheme covers: the marker, then the 32 bytes of the hash."""
+    """The bytes that a signature of the method `ed25519` covers: the marker, then the 32 bytes of the hash."""
     return marker + bytes.fromhex(hex_hash)
 
 
 def sign(private_key: Ed25519PrivateKey, message: bytes) -> str:
-    return KEY_PREFIX + b58encode(private_key.sign(message))
+    return b58encode(private_key.sign(message))
 
 
 def sign_document(private_key: Ed25519PrivateKey, doc_hash: str) -> str:
@@ -169,14 +237,21 @@ def sign_registration(private_key: Ed25519PrivateKey, hex_hash: str) -> str:
 
 
 def signature_is_valid(public_key: str, signature: str, message: bytes) -> bool:
-    key = Ed25519PublicKey.from_public_bytes(public_key_bytes(public_key))
-    if not signature.startswith(KEY_PREFIX):
-        return False
-    signature_bytes = b58decode(signature.removeprefix(KEY_PREFIX))
+    """The check of a signature of the method `ed25519` (methods/ed25519.md).
+
+    The key and the point R have the order of the base point, the number S is less than that
+    order, and the equation of RFC 8032 is true. Libraries do not agree about a signature that
+    breaks one of the first three rules, so this function checks them itself. The library then
+    checks the equation.
+    """
+    key_bytes, signature_bytes = public_key_bytes(public_key), b58decode(signature)
     if len(signature_bytes) != 64:
         return False
+    point_r, number_s = signature_bytes[:32], int.from_bytes(signature_bytes[32:], "little")
+    if not (has_base_point_order(key_bytes) and has_base_point_order(point_r) and number_s < BASE_POINT_ORDER):
+        return False
     try:
-        key.verify(signature_bytes, message)
+        Ed25519PublicKey.from_public_bytes(key_bytes).verify(signature_bytes, message)
     except InvalidSignature:
         return False
     return True

@@ -1,0 +1,5 @@
+url,priority
+https://example.com/,high
+https://example.com/pricing,high
+https://example.com/blog/launch-notes,medium
+https://example.com/docs/quickstart,low

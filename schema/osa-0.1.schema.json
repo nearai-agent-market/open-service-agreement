@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/open-service-agreement/spec/main/schema/osa-0.1.schema.json",
   "title": "OSA 0.1 (working draft)",
-  "description": "One OSA document: Terms, a Charge or an Event. The record around a document and the manifest of private content are in $defs.",
+  "description": "One OSA document: Terms, a Charge or an Event. The record around a document, the manifest of private content and the evidence of the method attested are in $defs.",
   "oneOf": [
     { "$ref": "#/$defs/terms" },
     { "$ref": "#/$defs/charge" },
@@ -38,21 +38,44 @@
       "type": "string",
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
-    "public_key": {
-      "description": "Ed25519 public key: the prefix and 32 bytes in base58. The schema cannot check the key rule of section 3.2: the bytes decode to a point of the curve, and the point does not have small order.",
+    "method": {
+      "description": "The name of a method. A name with no / is a name of this specification, and this version has three such names: ed25519, attested and nep413. The name of a method of a layer has a /. The signs / divide it into parts, and each part starts and ends with a letter or a digit.",
       "type": "string",
-      "pattern": "^ed25519:[1-9A-HJ-NP-Za-km-z]{32,44}$"
+      "maxLength": 64,
+      "anyOf": [
+        { "enum": ["ed25519", "attested", "nep413"] },
+        { "pattern": "^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)+$" }
+      ]
     },
-    "signature": {
-      "description": "Ed25519 signature: the prefix and 64 bytes in base58.",
+    "ed25519_key": {
+      "description": "The key of a role in the methods ed25519 and nep413: the 32 bytes of an Ed25519 public key in base58. The schema cannot check the key rule of the method (methods/ed25519.md): the bytes decode to a point of the curve, and the point has the order of the base point.",
       "type": "string",
-      "pattern": "^ed25519:[1-9A-HJ-NP-Za-km-z]{64,88}$"
+      "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"
     },
-    "signature_scheme": {
-      "description": "The name of a signature scheme that a layer describes. The OSA scheme has no name, and a name that starts with osa is reserved.",
-      "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
-      "not": { "pattern": "^osa" }
+    "ed25519_proof": {
+      "description": "A proof of the method ed25519: the 64 bytes of an Ed25519 signature in base58.",
+      "type": "object",
+      "properties": {
+        "signature": { "type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{64,88}$" }
+      },
+      "required": ["signature"],
+      "additionalProperties": false
+    },
+    "attested_proof": {
+      "description": "A proof of the method attested: the hash of the evidence, and the proof of the attester for the attestation hash. The method of the attester defines the members of attester_proof.",
+      "type": "object",
+      "properties": {
+        "evidence_hash": { "$ref": "#/$defs/hash" },
+        "attester_proof": { "$ref": "#/$defs/proof" }
+      },
+      "required": ["evidence_hash", "attester_proof"],
+      "additionalProperties": false
+    },
+    "proof": {
+      "description": "A proof of a role. The method of the role defines its members. The method is in Terms, so the schema of a record cannot check the members. Each value follows the JSON profile.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/value" }
     },
     "value": {
       "description": "A value of the JSON profile: no null, no fraction, integers from 0 to 2^53 - 1.",
@@ -69,21 +92,54 @@
       "type": "object",
       "additionalProperties": { "$ref": "#/$defs/value" }
     },
+    "nep413_proof": {
+      "description": "A proof of the method nep413: the 64 bytes of an Ed25519 signature in base58, and the callbackUrl of the payload when the wallet signed one. The callbackUrl is 1 to 2048 visible ASCII characters, which are the characters U+0021 to U+007E.",
+      "type": "object",
+      "properties": {
+        "signature": { "type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{64,88}$" },
+        "callback_url": { "type": "string", "pattern": "^[!-~]{1,2048}$" }
+      },
+      "required": ["signature"],
+      "additionalProperties": false
+    },
     "party": {
-      "description": "An object of Terms that has a key: a party, the arbiter or the registry. signature_schemes gives the schemes of layers that are permitted for the key. The OSA scheme is always permitted and is not in the list.",
+      "description": "The object of a role in Terms: a party, the arbiter or the registry. The method defines the other members. With the method ed25519 or nep413, the object has the member key and no other member. With the method attested, the object has the member attester and no other member.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1 },
-        "public_key": { "$ref": "#/$defs/public_key" },
-        "signature_schemes": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": { "$ref": "#/$defs/signature_scheme" }
-        }
+        "method": { "$ref": "#/$defs/method" }
       },
-      "required": ["id", "public_key"],
-      "additionalProperties": false
+      "required": ["id", "method"],
+      "additionalProperties": { "$ref": "#/$defs/value" },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "method": { "enum": ["ed25519", "nep413"] } },
+            "required": ["method"]
+          },
+          "then": {
+            "properties": { "key": { "$ref": "#/$defs/ed25519_key" } },
+            "required": ["key"],
+            "propertyNames": { "enum": ["id", "method", "key"] }
+          }
+        },
+        {
+          "if": {
+            "properties": { "method": { "const": "attested" } },
+            "required": ["method"]
+          },
+          "then": {
+            "properties": { "attester": { "$ref": "#/$defs/registry_or_attester" } },
+            "required": ["attester"],
+            "propertyNames": { "enum": ["id", "method", "attester"] }
+          }
+        }
+      ]
+    },
+    "registry_or_attester": {
+      "description": "The object of the registry or of an attester: the object of a role, with a method that is not attested. The method attested has only the purpose document.",
+      "allOf": [{ "$ref": "#/$defs/party" }],
+      "properties": { "method": { "not": { "const": "attested" } } }
     },
     "limits": {
       "type": "object",
@@ -208,7 +264,7 @@
           "required": ["arbiter", "response_period", "decision_period", "on_no_decision"],
           "additionalProperties": false
         },
-        "registry": { "$ref": "#/$defs/party" },
+        "registry": { "$ref": "#/$defs/registry_or_attester" },
         "extensions": { "$ref": "#/$defs/extensions" }
       },
       "required": [
@@ -449,7 +505,7 @@
       ]
     },
     "record": {
-      "description": "A document with its hash, the signatures of its authors and the registration by the registry. In the OSA scheme, a signature covers a marker and a hash, and the marker is not written in the record. signature_scheme is absent for the OSA scheme. No hash includes signature_scheme.",
+      "description": "A document with its hash, the proofs of the roles that sign it and the registration by the registry. A record does not name a method: the method of a role is in Terms. The registration hash covers the hash of the list signatures.",
       "type": "object",
       "properties": {
         "document": {
@@ -467,24 +523,22 @@
             "type": "object",
             "properties": {
               "role": { "enum": ["client", "provider", "arbiter", "registry"] },
-              "signature": { "$ref": "#/$defs/signature" },
-              "signature_scheme": { "$ref": "#/$defs/signature_scheme" }
+              "proof": { "$ref": "#/$defs/proof" }
             },
-            "required": ["role", "signature"],
+            "required": ["role", "proof"],
             "additionalProperties": false
           }
         },
         "registration": {
-          "description": "The mark of the registry: the hash of the registration, the hash of the registration before it in the agreement, the time and the signature. The first registration of an agreement has no previous_hash.",
+          "description": "The mark of the registry: the hash of the registration, the hash of the registration before it in the agreement, the time and the proof of the registry. The first registration of an agreement has no previous_hash.",
           "type": "object",
           "properties": {
             "hash": { "$ref": "#/$defs/hash" },
             "previous_hash": { "$ref": "#/$defs/hash" },
             "registered_at": { "$ref": "#/$defs/moment" },
-            "signature": { "$ref": "#/$defs/signature" },
-            "signature_scheme": { "$ref": "#/$defs/signature_scheme" }
+            "proof": { "$ref": "#/$defs/proof" }
           },
-          "required": ["hash", "registered_at", "signature"],
+          "required": ["hash", "registered_at", "proof"],
           "additionalProperties": false
         }
       },
@@ -542,6 +596,26 @@
           }
         }
       ]
+    },
+    "evidence": {
+      "description": "The evidence of a proof of the method attested: what the attester recorded when the holder of the role approved the document. It is private, and a proof names it by its hash.",
+      "type": "object",
+      "properties": {
+        "salt": { "type": "string", "pattern": "^[0-9a-f]{32,}$" },
+        "document_hash": { "$ref": "#/$defs/hash" },
+        "role": { "enum": ["client", "provider", "arbiter"] },
+        "id": { "type": "string", "minLength": 1 },
+        "authenticated_by": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "approved_at": { "$ref": "#/$defs/moment" },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      },
+      "required": ["salt", "document_hash", "role", "id", "authenticated_by", "approved_at", "extensions"],
+      "additionalProperties": false
     },
     "manifest": {
       "description": "Private content that a document names by its hash: a brief, a delivery or the body of an event.",
