@@ -511,7 +511,7 @@ Three members name private content by its hash.
 |---|---|---|
 | `brief_hash` | Terms | The brief: what the client orders. |
 | `delivery_hash` | Charge | The delivery: the result of the work. |
-| `body_hash` | Event | The body: reasons, evidence or a message. |
+| `body_hash` | Event | The body: reasons, files that support them, or a message. |
 
 The content is described by a **manifest**, a JSON object:
 
@@ -835,7 +835,7 @@ An Event is a signed statement by one role.
 | `service` | string | no | In `open`: the service that the provider starts. In `late`: the service of a scheduled unit that has no `open` event. |
 | `scheduled_at` | moment | no | In `open`: the scheduled unit that the provider starts. In `late`: a scheduled unit that has no `open` event. |
 | `amount` | amount | no | In `decide`: the money awarded to the provider. |
-| `body_hash` | hash | no | The hash of a body manifest: reasons, evidence, a message (section 4). |
+| `body_hash` | hash | no | The hash of a body manifest: reasons, files that support them, a message (section 4). |
 | `extensions` | object | yes | Data of a layer. |
 
 An Event MUST NOT have both `charge_hash` and `event_hash`. Only `open` and `late` can have `service` and `scheduled_at`. Only `decide` can have `amount`.
@@ -989,7 +989,7 @@ A late unit is not cancelled by itself.
 
 A `contest` event does not make a new charge. It points to the charge, and the later `decide` event gives the amount.
 
-1. The client registers a `contest` for a pending charge before the acceptance deadline. The `body_hash` names the reasons and the evidence.
+1. The client registers a `contest` for a pending charge before the acceptance deadline. The `body_hash` names the reasons and the files that support them.
 2. The other party can answer before the response deadline. The answer is a `note` event with the `event_hash` of the contest and a `body_hash`.
 3. The arbiter gets the documents and the private content from the parties and checks the content against the hashes.
 4. The arbiter registers a `decide` event with an `amount` from zero to the amount of the charge. The arbiter MUST NOT decide before the answer is registered or the response deadline has passed, whichever comes first.
