@@ -392,7 +392,10 @@ class Agreement:
             return self.methods[holder["method"]].proof_is_valid(holder, proof, purpose, hex_hash, terms)
         validate(proof, "attested_proof")
         attestation_hash = osa.attestation_hash(hex_hash, proof["evidence_hash"], role)
-        return self.proof_is_valid(role, holder["attester"], proof["attester_proof"], "attestation", attestation_hash, terms)
+        try:
+            return self.proof_is_valid(role, holder["attester"], proof["attester_proof"], "attestation", attestation_hash, terms)
+        except Failure as failure:
+            raise Failure(f"attester_proof: {failure}") from None
 
     def check_holder(self, name: str, holder: dict, terms: dict) -> None:
         """Check the object of a role, or of an attester, by the rules of its method. `terms` are the Terms that have the object."""

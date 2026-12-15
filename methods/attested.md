@@ -2,7 +2,7 @@
 
 This text is a part of the [OSA specification](../spec/osa-0.1.md), version 0.1, working draft. It is the description of one method. [Section 3.2.1](../spec/osa-0.1.md#321-methods) of the specification gives the rules of a method and the list of the methods, and the parts of this text are in the order of that section. A section number in this text, for example 3.1, is a section of the specification.
 
-The method `attested` is for a role whose holder has no key, for example a person who signs in to a product with a password. A third party, the **attester**, makes the proofs of the role. In each proof, the attester states that the holder of the role approved the document.
+The method `attested` is for a role whose holder has no key, for example a person who signs in to a product with a password. An organisation that the Terms name, the **attester**, makes the proofs of the role. In each proof, the attester states that the holder of the role approved the document.
 
 ## The members in Terms
 
@@ -94,7 +94,7 @@ The first 16 bytes are the text `osa:attestation:`. The entry of the client in t
 The registry MUST refuse Terms when one of these is true:
 
 1. The registry has the method `attested`, or an attester has it.
-2. The object `attester` breaks a rule of the method of the attester. With the method `ed25519`, that rule is [the key rule](ed25519.md#the-key-rule).
+2. The object `attester` breaks a rule of the method of the attester. With the method `ed25519` or `nep413`, that rule is [the key rule](ed25519.md#the-key-rule).
 3. The registry cannot check the method of an attester (3.2).
 
 A reader that checks the records refuses Terms for the causes 1 and 2 also.
@@ -115,7 +115,7 @@ The evidence is the record that the attester made when the holder of the role ap
 | `approved_at` | moment | yes | The time on the clock of the attester when the holder approved the document. It is the word of the attester, and it starts no deadline. |
 | `extensions` | object | yes | Data of a layer, for example the network address of the holder. An empty object when there is none. |
 
-The hash of the evidence is SHA-256 over its canonical form, as for a document. The evidence follows the JSON profile in 2.2. The evidence is private: it is not in a record, and a proof has only its hash. The registration hash covers the proof (3.3), so the attester cannot change the evidence after the registration.
+The hash of the evidence is SHA-256 over its canonical form, as for a document. The evidence follows the JSON profile in 2.2. The evidence is private: it is not in a record, and a proof has only its hash. The registration hash covers the proof (3.3), so the attester cannot give different evidence for the proof after the registration: different evidence has a different hash.
 
 Example: the evidence of the proof above.
 
@@ -149,7 +149,11 @@ The check uses none.
 
 ## Trust
 
-A reader trusts the attester. The attester can make a valid proof for a document that the holder of the role did not approve, and no check of the records finds that. A valid proof says two things only: the attester states that the holder approved the document, and the attester fixed its evidence before the registration. When the attester has the method `ed25519`, the reader trusts no one else for the proof. [Section 11](../spec/osa-0.1.md#11-security-and-privacy) says more.
+A reader trusts the attester. The attester can make a valid proof for a document that the holder of the role did not approve, and no check of the records finds that. A valid proof says two things only: the attester states that the holder approved the document, and the attester gave the hash of its evidence before the registration. A reader sees only that hash, and the records do not show that the evidence exists.
+
+The holder of the role trusts the attester also. The attester can make no proof for a document that the holder approved. The holder then cannot sign, because only the attester makes the proofs of the role. For example, when the attester of a client makes no proof for a `contest` event, the client does not contest the charge, and `on_silence` applies to the charge (7.5). No record shows the cause.
+
+When the attester has the method `ed25519` or `nep413`, the reader trusts no one else for the proof. [Section 11](../spec/osa-0.1.md#11-security-and-privacy) says more.
 
 ## Test records
 

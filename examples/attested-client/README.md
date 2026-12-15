@@ -86,7 +86,7 @@ In a real agreement the evidence is private. The attester keeps it, and it gives
 ## What these records prove
 
 - The registry states, as the attester, that the holder of the account `registry.example/users/alice` approved the Terms and the `accept` event.
-- The registry made the evidence of each approval before it registered the record, and it cannot change the evidence later: the registration hash covers the proof.
+- The registry had the evidence of each approval when it registered the record: the registration hash covers the proof, and the proof has the hash of the evidence. The registry cannot give different evidence later to a person who has a copy of the record, because different evidence has a different hash.
 - The records do not prove that the client approved. In this example one organisation makes the proofs of the client and sets the time and the order, so it can make each record of the client alone. A reader accepts these records only when it trusts the registry.
 - The provider signs with its own key. The registry cannot make a record of the provider.
 

@@ -39,12 +39,12 @@
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
     "method": {
-      "description": "The name of a method. A name with no / is a name of this specification, and this version has three such names: ed25519, attested and nep413. The name of a method of a layer has a /.",
+      "description": "The name of a method. A name with no / is a name of this specification, and this version has three such names: ed25519, attested and nep413. The name of a method of a layer has a /. The signs / divide it into parts, and each part starts and ends with a letter or a digit.",
       "type": "string",
       "maxLength": 64,
       "anyOf": [
         { "enum": ["ed25519", "attested", "nep413"] },
-        { "pattern": "^[a-z0-9][a-z0-9._-]*/[a-z0-9._/-]+$" }
+        { "pattern": "^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)+$" }
       ]
     },
     "ed25519_key": {

@@ -1140,7 +1140,7 @@ class Attested(Case):
         scenario, record, proof = self.note()
         proof["attester_proof"]["note"] = "x"
         scenario.seal(record)
-        self.assertFails(scenario, "record 2: the client proof: $: Additional properties are not allowed")
+        self.assertFails(scenario, "record 2: the client proof: attester_proof: $: Additional properties are not allowed")
 
     def test_the_registry_with_the_method_attested(self) -> None:
         def change(terms: dict, ledger: build.Ledger) -> None:
@@ -1687,6 +1687,24 @@ class Terms(Case):
         scenario.charge(opened, "2027-01-14T09:00:00Z")
         self.assertPasses(scenario)
 
+    def test_a_decision_has_the_proof_of_the_arbiter_of_its_terms_version(self) -> None:
+        """Version 2 names a different arbiter. The charge is under version 1, so the arbiter of version 1 decides, also after version 2 is in effect."""
+        scenario = self.scenario(with_dispute)
+        charge = scenario.job()
+        first_key, second_key = scenario.ledger.keys["arbiter"], build.test_key("second-arbiter")
+        second_arbiter = {"id": "second-arbiter.example", "method": "ed25519", "key": osa.public_key_text(second_key)}
+        second = self.change_terms(scenario, "2027-01-12T15:00:00Z", dispute={**scenario.terms["document"]["dispute"], "arbiter": second_arbiter})
+        self.assertLess(second["document"]["effective_at"], "2027-01-15T11:30:47Z")
+        contest = scenario.event("contest", "client", "2027-01-13T09:20:14Z", charge_hash=charge["document_hash"], body_hash=BODY)
+        decision = {"event_hash": contest["document_hash"], "amount": "9000000", "body_hash": BODY}
+        scenario.ledger.keys["arbiter"] = second_key
+        scenario.event("decide", "arbiter", "2027-01-15T11:30:47Z", **decision)
+        self.assertFails(scenario, "record 6: the arbiter proof is not valid")
+        scenario.ledger.records.pop()
+        scenario.ledger.keys["arbiter"] = first_key
+        scenario.event("decide", "arbiter", "2027-01-15T11:30:47Z", **decision)
+        self.assertPasses(scenario)
+
 
 class Charges(Case):
     def test_an_amount_with_a_line_break(self) -> None:
@@ -2142,6 +2160,27 @@ class Disputes(Case):
         scenario.event("decide", "arbiter", "2027-01-15T11:30:47Z", event_hash=contest["document_hash"], amount="9000000", body_hash=BODY)
         self.assertPasses(scenario)
 
+    def test_a_decision_with_a_proof_of_a_key_that_is_not_the_key_of_the_arbiter(self) -> None:
+        """With each method that the arbiter can have. The second name is the key that makes the proofs of the arbiter."""
+        signers = {
+            "ed25519": ("arbiter", {}),
+            "nep413": ("arbiter", {"nep413_roles": ("arbiter",)}),
+            "attested": ("sso", {"attesters": {"arbiter": "sso"}}),
+        }
+        for method, (signer, options) in signers.items():
+            with self.subTest(method=method):
+                scenario = self.scenario(with_dispute, **options)
+                self.assertEqual(scenario.terms["document"]["dispute"]["arbiter"]["method"], method)
+                charge = scenario.job()
+                contest = scenario.event("contest", "client", "2027-01-13T09:20:14Z", charge_hash=charge["document_hash"], body_hash=BODY)
+                decision = {"event_hash": contest["document_hash"], "amount": "9000000", "body_hash": BODY}
+                scenario.event("decide", "arbiter", "2027-01-15T11:30:47Z", **decision)
+                self.assertPasses(scenario)
+                scenario.ledger.records.pop()
+                scenario.ledger.keys[signer] = scenario.ledger.keys["client"]
+                scenario.event("decide", "arbiter", "2027-01-15T11:30:47Z", **decision)
+                self.assertFails(scenario, "record 5: the arbiter proof is not valid")
+
     def test_a_decision_before_the_answer(self) -> None:
         scenario, _, contest = self.dispute()
         scenario.event("note", "client", "2027-01-14T10:00:00Z", event_hash=contest["document_hash"], body_hash=BODY)
@@ -2401,10 +2440,13 @@ class Schema(unittest.TestCase):
             document["parties"]["client"] = {"id": "alice", "method": name}
             return document
 
-        for name in ("example.com/wallet", "a/b", "0/0", "example.com/v2/near-account_x", "x" * 62 + "/y"):
+        for name in ("example.com/wallet", "a/b", "0/0", "example.com/v2/near-account_x", "a.b-c_d/e.f-g_h/i", "x" * 62 + "/y"):
             verify.validate(named(name), "terms")
         bad = ("", "wallet", "secp256k1", "osa", "attest", "Example.com/wallet", "example.com/Wallet", "/wallet", "example.com/", "-a/b", ".a/b", "a b/c")
-        for name in (*bad, "a/b\n", "x" * 63 + "/y", ["ed25519"], 1):
+        # A part of the name that does not start and end with a letter or a digit, or that has no character.
+        bad_parts = ("example.com//", "example.com//wallet", "example.com/wallet/", "example.com/.", "example.com/../wallet", "example.com/wallet/..")
+        bad_parts += ("a/-", "a/_b", "a/b_", "a/b.", "a./b", "_/a")
+        for name in (*bad, *bad_parts, "a/b\n", "x" * 63 + "/y", ["ed25519"], 1):
             self.assertRefused(named(name), "terms")
 
     def test_the_object_of_each_role(self) -> None:

@@ -68,7 +68,7 @@ OSA is a data format. It is not a template for a legal contract, and it does not
 
 The arbiter and the registry can be the same organisation.
 
-A client, a provider or an arbiter that has no key can have an **attester**: a third party that makes its proofs, by the method [`attested`](../methods/attested.md). The attester is not a role.
+A client, a provider or an arbiter that has no key can have an **attester**: an organisation that makes its proofs, by the method [`attested`](../methods/attested.md). The attester is not a role.
 
 ## 2. Conventions
 
@@ -150,7 +150,7 @@ A document names another document by its hash: `terms_hash`, `charge_hash`, `eve
 
 ### 3.2 Signatures
 
-A role **signs** a document when a **proof** of the role is made for the document hash. A proof is a JSON object. The **method** of the role says who makes a proof, which members a proof has and how a reader checks it. Section 3.2.1 gives the rules of a method and the list of the methods of this specification. For example, with the method [`ed25519`](../methods/ed25519.md), the role has a key in the Terms, and the holder of the role makes a proof with an Ed25519 signature of that key. With the method [`attested`](../methods/attested.md), the holder of the role has no key, and a third party, the attester, makes the proofs of the role.
+A role **signs** a document when a **proof** of the role is made for the document hash. A proof is a JSON object that has one member or more. The **method** of the role says who makes a proof, which members a proof has and how a reader checks it. Section 3.2.1 gives the rules of a method and the list of the methods of this specification. For example, with the method [`ed25519`](../methods/ed25519.md), the role has a key in the Terms, and the holder of the role makes a proof with an Ed25519 signature of that key. With the method [`attested`](../methods/attested.md), the holder of the role has no key, and an organisation that the Terms name, the attester, makes the proofs of the role.
 
 | Document | Roles that MUST sign it |
 |---|---|
@@ -194,14 +194,14 @@ A method says who makes a proof of a role, which members the proof has and how a
 | Method | For | Who can have it | Whom a reader trusts |
 |---|---|---|---|
 | [`ed25519`](../methods/ed25519.md) | A role that has an Ed25519 key. | Each role, and an attester. | No one. |
-| [`attested`](../methods/attested.md) | A role whose holder has no key. A third party, the attester, makes its proofs. | The client, the provider and the arbiter. | The attester. |
+| [`attested`](../methods/attested.md) | A role whose holder has no key. Its attester makes its proofs. | The client, the provider and the arbiter. | The attester. |
 | [`nep413`](../methods/nep413.md) | A role that signs with a key of a NEAR account, for example a person with a NEAR wallet. | Each role, and an attester. | No one. |
 
 A registry or a reader does not have to know each of these methods. Section 3.2 gives the result when it does not know the method of a role. A layer ([section 10](#10-layers-and-extensions)) can describe a different method.
 
-The attester of a role has a method also. The text of this section about the object of a role and about its proofs applies to the object of an attester and to its proofs.
+The attester of a role has a method also. The text of section 3.2 and of this section about the object of a role and about its proofs applies to the object of an attester and to its proofs.
 
-**The name.** A method has a name of 1 to 64 characters. The characters are the lower-case letters `a` to `z`, the digits, `.`, `-`, `_` and `/`. A name with no `/` is a name of this specification. This version has three such names, `ed25519`, `attested` and `nep413`, and the schema refuses each other name with no `/`. The name of a method of a layer is a domain name that the layer controls, then `/`, then a name that the layer selects, for example `example.com/wallet`. Thus two layers do not give the same name to two different methods.
+**The name.** A method has a name of 1 to 64 characters. The characters are the lower-case letters `a` to `z`, the digits, `.`, `-`, `_` and `/`. A name with no `/` is a name of this specification. This version has three such names, `ed25519`, `attested` and `nep413`, and the schema refuses each other name with no `/`. The name of a method of a layer is a domain name that the layer controls, then `/`, then a name that the layer selects, for example `example.com/wallet`. Thus two layers do not give the same name to two different methods. The signs `/` divide such a name into parts. Each part has one character or more, and it starts and ends with a letter or a digit. Thus `example.com/../wallet` is not a name.
 
 **The purpose of a proof.** A proof is for one hash and one purpose.
 
@@ -213,7 +213,7 @@ The attester of a role has a method also. The text of this section about the obj
 
 A record of the registry (7.5) is an Event. The proof of the registry as the author of that Event has the purpose `document`. The proof of the registry in the registration of that Event has the purpose `registration`.
 
-A method has each of the three purposes, unless its description says that it does not have a purpose. The registry MUST have a method that has the purpose `registration`. An attester MUST have a method that has the purpose `attestation`.
+A method has each of the three purposes, unless its description says that it does not have a purpose. Each role MUST have a method that has the purpose `document`. The registry MUST have a method that has the purpose `registration` also. An attester MUST have a method that has the purpose `attestation`.
 
 The description of a method says which roles can have the method, and if an attester can have it. A role or an attester MUST NOT have a method that the description does not permit for it.
 
@@ -226,7 +226,7 @@ The description of a method says which roles can have the method, and if an atte
 5. **The check.** How a reader checks a proof for a hash and a purpose. When a key signs bytes, the description gives those bytes for each purpose.
 6. **The values that the check refuses.** Each value in Terms or in a proof that the check does not accept, for example a weak key.
 7. **The data that is not in the record.** The data that the check uses in addition to the record, or the statement that it uses none.
-8. **Trust.** Whom a reader trusts when it accepts a proof: no one, the registry, or a party that the description names.
+8. **Trust.** Whom a reader trusts when it accepts a proof: no one, the registry, or a person or an organisation that the description names.
 9. **Test records.** At least one set of records that the check accepts and one set that it refuses.
 
 **The rules of a method.** A method MUST follow these rules:
@@ -234,7 +234,7 @@ The description of a method says which roles can have the method, and if an atte
 1. **One hash and one purpose.** A proof for one hash and one purpose MUST NOT be valid for a different hash or for a different purpose.
 2. **The same result for each reader.** Two readers that know the method MUST get the same result from the same record and from the same data that the record names. The description says which values the check refuses, so that two libraries do not give two results.
 3. **The same result at each time.** The result of a check MUST NOT change with time. When the check uses data that is not in the record, the record MUST name that data in such a way that the data cannot change, for example a block of a chain by its number and its hash. A check MUST NOT use data that can change, for example the content at a URL or the keys that an account has at the time of the check. See [open issue 18](#12-open-issues).
-4. **Different bytes.** When a key signs bytes in a method of a layer, those bytes MUST NOT be equal to bytes that a key signs in a method of this specification.
+4. **Different bytes.** When a key signs bytes in a method of a layer, those bytes MUST NOT be equal to bytes that a key signs in a method of this specification. When a key signs the hash of data and not the data, as in the method [`nep413`](../methods/nep413.md), this rule is for the data. The description shows that the data is different, for example by a tag or a marker at its start.
 5. **No change to the result.** A change to the description of a method MUST NOT change the result of a check. A method that needs such a change gets a new name.
 
 The members of a method in Terms and the members of a proof follow the JSON profile in 2.2.
@@ -391,7 +391,7 @@ A Terms version MUST be registered at or before its `effective_at`.
 | `….id` | string | yes | A name for the party. The method of the party says what the name means (3.2). With the methods of this specification, this draft does not fix its format. |
 | `….method` | string | yes | The name of the method of the party (3.2.1). |
 | `….key` | string | with the method [`ed25519`](../methods/ed25519.md) or [`nep413`](../methods/nep413.md) | The public key that checks the proofs of the party. A different method has its own members in the place of this one. |
-| `….attester` | object | with the method [`attested`](../methods/attested.md) | The attester of the party: the third party that makes the proofs of a party that has no key. |
+| `….attester` | object | with the method [`attested`](../methods/attested.md) | The attester of the party: the organisation that makes the proofs of a party that has no key. |
 
 ### 5.3 `asset`
 
@@ -487,7 +487,7 @@ When the Terms have no `dispute` block, a contest by the client is final: the ch
 
 | Member | Type | Required | Meaning |
 |---|---|---|---|
-| `registry.id` | string | yes | A name for the registry. The method of the registry says what the name means (3.2). With the methods `ed25519` and `nep413`, this draft does not fix its format. When a role or an attester has the method [`nep413`](../methods/nep413.md), this name is a part of each message that its key signs, and it MUST be 1 to 128 visible ASCII characters. |
+| `registry.id` | string | yes | A name for the registry. The method of the registry says what the name means (3.2). This draft does not fix its format, with one limit. When a role or an attester of the Terms has the method [`nep413`](../methods/nep413.md), this name is a part of each message that the key of that role or attester signs, and it MUST be 1 to 128 visible ASCII characters. |
 | `registry.method` | string | yes | The name of the method of the registry (3.2.1). The registry makes the proof of each registration (3.3) and the proof of each record of its own (7.5) by this method. The method MUST NOT be [`attested`](../methods/attested.md). |
 | `registry.key` | string | with the method [`ed25519`](../methods/ed25519.md) or [`nep413`](../methods/nep413.md) | The public key that checks the proofs of the registry. A different method has its own members in the place of this one. |
 
@@ -498,7 +498,7 @@ A change to the agreement is a new, complete Terms document.
 - It has the same `agreement_id`, a `version` that is one more than the version in force, and a `previous_hash` that is the hash of the version in force.
 - `agreement_id`, `parties`, `asset` and `registry` MUST be the same in every version.
 - It is an offer until both parties have signed the same hash. Then the registry registers it.
-- When two offers have the same `version`, the registry registers the first one that has both signatures and refuses the other.
+- When two offers have the same `version`, the registry registers the first one that both parties signed and refuses the other.
 - Its `effective_at` MUST NOT be before `term.starts_at`.
 
 The **version in force** at a moment is the registered version with the latest `effective_at` that is not after that moment.
@@ -567,7 +567,7 @@ The Terms of a weekly job: one article each Monday for four weeks, 20 USDC an ar
 }
 ```
 
-The keys in this example are test keys, and the brief is not in this repository. Two complete sets of records with real hashes and signatures are in [`examples/single-job`](../examples/single-job) and [`examples/silent-acceptance`](../examples/silent-acceptance).
+The keys in this example are test keys, and the brief is not in this repository. Complete sets of records with real hashes and proofs are in the folder [`examples`](../examples), for example [`examples/single-job`](../examples/single-job).
 
 ## 6. Charge
 
@@ -619,7 +619,7 @@ The registry MUST refuse a Charge when one of these is true.
 
 1. The document does not follow sections 2 and 6.1.
 2. `terms_hash` does not name a registered Terms version of the same `agreement_id`.
-3. The signature is not the provider's.
+3. The Charge does not have a valid proof of the provider, or it has a proof of a different role (3.2).
 4. `service` is not in the `rates` of that Terms version.
 5. `amount` or `quantity` breaks 6.2.
 6. `event_hash` breaks 6.3.
@@ -679,7 +679,7 @@ In mode `statement`, the client accepts or contests a statement as a whole. How 
 
 ### 7.3 `terms_hash`
 
-Every Event carries `terms_hash`. It ties the signature to the exact text of the agreement: `agreement_id` is only a chosen id, and it alone would let a signed event be moved to other terms with the same id.
+Every Event carries `terms_hash`. It ties the Event, and thus the proof of its author, to the exact text of the agreement: `agreement_id` is only a chosen id, and it alone would let a signed event be moved to other terms with the same id.
 
 - An Event with `charge_hash` or `event_hash` MUST have the same `terms_hash` as the document that it points to.
 - Any other Event MUST have the `terms_hash` of the version in force when the event is registered.
@@ -866,13 +866,14 @@ A fee of a registry or a marketplace is not a member of the Terms. A registry ca
 - **A signature that two libraries judge differently.** RFC 8032 permits two forms of the check of an Ed25519 signature, and libraries do not agree about each key and each signature. The holder of a private key can make such a signature for the purpose. One reader then accepts a record that a different reader refuses, and each of the two readers follows RFC 8032. [The check](../methods/ed25519.md#the-check) of the method `ed25519` fixes one result: the key and the point `R` of a signature have the order of the base point, and the number `S` is less than that order. A reader makes these tests itself when its library does not make them. The method `nep413` has the same check.
 - **The method is in the Terms, and the proofs are in the registration.** The method of a role is in the Terms, under the proofs of the client and the provider, and no one can change it after they sign. A record does not name a method, so no one can move a proof to a different method. The registration hash covers the list `signatures` of the record (3.3). A registry that changes a proof of a registered record makes a second registration with the same `previous_hash`, and that is proof against the registry.
 - **What a method asks a reader to trust.** With the methods `ed25519` and `nep413`, a reader trusts no one for a proof. With the method `attested`, a reader trusts the attester. A method of a layer can ask for more, for example for data that is not in the record. The description of a method says whom a reader trusts (3.2.1). The method of each role is in the Terms, so a party sees it before it signs. A party that signs Terms accepts the methods of the other roles.
-- **A role with the method [`attested`](../methods/attested.md).** The proofs of such a role are the word of its attester. The attester can make a proof for a document that the holder of the role did not approve. This includes the Terms: no record shows that the holder selected the attester. The records say this openly: a reader sees in the Terms that the role has no key, and who speaks for it. Three things limit the attester. The registration hash covers its proofs, so it cannot change a proof or the evidence of a proof after the registration. It keeps the evidence, and a person who gets the evidence can check it against the hash in the proof. It sends to the holder a copy of each record, when it follows [the duties of the attester](../methods/attested.md#the-duties-of-the-attester). When the attester is also the registry, one organisation makes the proofs of the role and sets the time and the order, so it can make each record of that role alone. When the attester of a party is the other party, or is under its control, that party can make each document of the two parties alone. A reader SHOULD accept the proofs of an attester only when it knows the attester and has a cause to trust it.
+- **A role with the method [`attested`](../methods/attested.md).** The proofs of such a role are the word of its attester. The attester can make a proof for a document that the holder of the role did not approve. This includes the Terms: no record shows that the holder selected the attester. The attester can also make no proof for a document that the holder approved. The holder then cannot sign, because only the attester makes the proofs of the role. For example, when the attester of a client makes no proof for a `contest` event, the client does not contest the charge, and `on_silence` applies to the charge (7.5). No record shows the cause. The records say openly who speaks for the role: a reader sees in the Terms that the role has no key, and it sees the attester. The records limit the attester in one way. The registration hash covers its proofs, so it cannot change a proof, or the hash of the evidence in a proof, after the registration. A reader sees only the hash of the evidence, and the records do not show that the evidence exists. [The duties of the attester](../methods/attested.md#the-duties-of-the-attester) limit it in two more ways, but a reader cannot check from the records that the attester does them. The attester keeps the evidence, and a person who gets the evidence can check it against the hash in the proof. The attester sends to the holder a copy of each record. When the attester is also the registry, one organisation makes the proofs of the role and sets the time and the order, so it can make each record of that role alone. When the attester of a party is the other party, or is under its control, that party can make each document of the two parties alone. A reader SHOULD accept the proofs of an attester only when it knows the attester and has a cause to trust it.
 - **A role with the method [`nep413`](../methods/nep413.md).** The key of such a role is a key of a NEAR account. It signs also the transactions of the account and messages for other products. A key of NEAR signs the SHA-256 hash of its data, so it signs 32 bare bytes each time, and a marker before the hash is not possible. The data under the hash keeps the uses apart. The data of a proof starts with the tag of NEP-413, and a transaction of NEAR cannot start with that tag. The data has a marker and the hash as a text, for example `osa:document:` and the document hash, and its recipient is the text `osa:` and then the `id` of the registry. Thus a signature of a transaction, or of a message with a different text or for a different recipient, is not a valid proof, and a proof is not a valid signature of a transaction. A proof is also not a message for a different service that accepts messages of NEP-413 under its own name, because that name does not start with `osa:`. Three limits stay. The wallet shows a hash and not the document, so a holder that does not compare the hash with the document trusts the product that asked for the signature. A valid proof shows that the key signed. It does not show that the key is a key of the account that the `id` names. A wallet that does not write the texts of the payload as NEP-413 says can show one text and sign the bytes of a different text. The texts of a message of this method are in ASCII, so such a wallet signs the correct bytes for a message of this method, but it can sign the bytes of such a message when it shows a different text. A registry or an attester that has this method signs with a program, so that program has a full-access key of a NEAR account. Such a registry or attester SHOULD use an account that has no other use.
 - **No key rotation.** The object of a party is fixed for all versions of an agreement. With the methods `ed25519` and `nep413`, the key of the party is thus fixed. A party that loses its key cannot sign under the agreement. A stolen key signs valid documents. With the method `nep413`, a key that the holder deleted from its NEAR account signs valid documents also, because no check reads the network. With the method `attested`, the attester and its key are fixed in the same way. The holder of the role can change its password or its device at the attester, because these are not in the Terms.
 - **The registry sets the time and the order.** Deadlines count from `registered_at`, not from the clock of a party, and the order of the records is the order of the chain that the registry builds (3.3). A registry can delay a document, hold it or refuse it, and it can register its own record late. This is not a defect of the format. The registry is responsible for its speed and for its honesty, and the client and the provider select the registry when they sign the Terms. No rule extends a deadline when the registry is slow or not available.
 - **What the registry cannot do.** It cannot make a document of a party that has the method `ed25519` or `nep413`, because it does not have the party's key. It can make a document of a party when it is the attester of that party. Its own proof ties it to each registration hash, and thus to the time that it recorded, to the proofs that it checked and to all the records before it. When the registry changes a record, or puts a record in or takes a record out before the end of the chain, the new chain and a copy of the old chain have two registrations with different registration hashes and the same `previous_hash`, or two first registrations. That is proof against the registry (3.3). Each party SHOULD keep its copies of all records.
+- **The end of the chain.** The records do not show that a chain is complete. A person can give the records of an agreement without the last records, and each check of this specification passes, because the chain is valid up to the last record that the person gives. A reader that gets the records from one party SHOULD get the registration hash of the last record from the registry or from the other party, and compare.
 - **Time zone data.** Calendar units and schedules are computed with the IANA time zone database (2.4). A new release of the database can change the rules of a zone for a future date. Two implementations with different releases can then compute different deadlines from the same documents. This draft does not say which release applies. This is a known limit. An agreement with `UTC` as its `term.timezone` does not have it.
-- **Replay.** `terms_hash` in every Charge and Event ties the signature to one exact Terms version. The ids make a repeated document harmless (3.4).
+- **Replay.** `terms_hash` in every Charge and Event ties the document, and thus each proof for it, to one exact Terms version. The ids make a repeated document harmless (3.4).
 - **Unknown members.** A document with an unknown member is refused. A signed document can therefore not carry a meaning that one side reads and the other side ignores. Data in `extensions` is signed too, and the layer that defines it says what it means.
 - **What is visible.** The documents show the parties, the prices, the amounts and the times to the registry and to anyone who gets the records. The content of the work is not in them. The salt in a manifest stops guessing a short text from its hash. The evidence of the method `attested` is private also, and it has a salt for the same cause.
 - **Clocks.** `issued_at` is not trusted. It can be wrong or false with no effect on a deadline.
@@ -891,7 +892,7 @@ The text above is the current draft. These points are not final, and several of 
 8. **Redo after a decision.** A `decide` event that awards zero and gives the provider a new deadline for the same unit is not in the draft.
 9. **Receipts and fees.** A record of each money movement, with the fee that the registry took and the hash of its published fee schedule, signed by the registry. The value `registry` of `issued_by` exists only for the four kinds in 7.5, so a receipt needs a new kind.
 10. **Encryption of private content.** The draft leaves it to a layer. Every hash is over clear text, so the people who can read the content can change later.
-11. **Parties with no key of their own.** Closed on 15 December 2026. Such a party has the method [`attested`](../methods/attested.md): a third party, the attester, makes its proofs, and a reader trusts the attester.
+11. **Parties with no key of their own.** Closed on 15 December 2026. Such a party has the method [`attested`](../methods/attested.md): an attester makes its proofs, and a reader trusts the attester.
 12. **Pause.** The draft has no way to suspend an agreement and resume it.
 13. **Part acceptance by the client.** In the draft the client accepts or contests a whole charge. Only the arbiter can award a part.
 14. **Work that is open when the agreement ends**, and the time limit for a provider's contest of a rejection by silence.

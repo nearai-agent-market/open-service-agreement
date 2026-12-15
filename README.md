@@ -20,7 +20,7 @@ An agreement is a set of documents of three types. No document changes after it 
 
 A fourth role, the **registry**, checks each document, records the time, links the record to the record before it and signs that. The records of an agreement thus make one chain. Deadlines count from the time of the registry, not from the clock of a party. When a deadline passes with no answer, the registry registers its own record, so that silence is also a document.
 
-Each party signs by a method. A party can sign with a key of its own or with a NEAR wallet. A party that has no key, for example a person who signs in to a product with a password, has an **attester**: a third party that states in each record that the party approved the document.
+Each party signs by a method. A party can sign with a key of its own or with a NEAR wallet. A party that has no key, for example a person who signs in to a product with a password, has an **attester**: an organisation that states in each record that the party approved the document.
 
 One job with no dispute takes four documents:
 
@@ -102,7 +102,7 @@ python3 -m venv .venv
 .venv/bin/python -m unittest discover -s tools
 ```
 
-The first script reads the records of each example in the order of the file, which must be the order of the chain of registrations, and applies the rules of the specification, as a registry does. It stops at the first record that breaks a rule and prints `FAIL` with the cause. The second command runs the tests: record sets that the script must accept, and record sets with one error each that it must refuse.
+The first script reads the records of each example in the order of the file, which must be the order of the chain of registrations, and applies the rules of the specification, as a registry does. It stops at the first record that breaks a rule and prints `FAIL` with the cause. The second command runs the tests: record sets that the script must accept, and record sets with one error each that it must refuse. It also checks that each hash, key and signature of an example in a text of this repository is a value of the examples.
 
 The script checks these things:
 
@@ -126,6 +126,7 @@ The script does not check these things:
 - a proof of a method of a layer. The script knows only the methods `ed25519`, `attested` and `nep413`, and it refuses Terms that name a different method.
 - that a key of the method `nep413` is a key of the NEAR account that the `id` names. The script does not read the NEAR network, and the method does not ask for that check.
 - the duties of an attester in [`methods/attested.md`](methods/attested.md). No check of the records finds a proof that an attester made with no approval of the holder of the role.
+- that a file has each record of the agreement. The records do not show the end of the chain, so a file with no last records passes (section 11 of the specification).
 - the other points that section 12 of the specification leaves open.
 
 The script uses the time zone database of the computer. It is a check of the examples and of the text. It is not a registry, and a pass does not make a set of records safe for real money.
