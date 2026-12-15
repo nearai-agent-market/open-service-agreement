@@ -65,21 +65,21 @@
         },
         "extensions": {}
       },
-      "hash": "e12f66691f0bb77bb2be2263a5264d25d272398d78d6437f45ff4b12e8e9cb5a",
+      "document_hash": "e12f66691f0bb77bb2be2263a5264d25d272398d78d6437f45ff4b12e8e9cb5a",
       "signatures": [
         {
           "role": "client",
-          "signature": "ed25519:2saJbTWiQazBiVSay7DugdPWQBGY1yDnyuHP3YDkwk7FtknJBnGsTfer1qWFrwhbrxG1hMP8g94MZfHrsvZRkECw"
+          "signature": "ed25519:4c3Bd4WtbBJfpF8qnE3Av7W1Tk9dAV4ZJ3KxMSNGRoT8XC88UTp5JPygGfWvJFg3JhpjinV5fsCtuvhfwKzeYq9k"
         },
         {
           "role": "provider",
-          "signature": "ed25519:3ubj6DMMfqqeXMvTs6XddCEvbxAtx2uRVwhqp5Gk94ZmW16JqDK7LvJSjtbidCSwRDxqADyWpHHs3SXUjSYZu6j9"
+          "signature": "ed25519:4DBJkQZUpWjpqDmtqaosqemBi9H8vRD35SQy8jpExwJtmY6fXBjFBDEbL4gVKuVkvXNKmmLc5bug1HSiyWLC99X5"
         }
       ],
       "registration": {
-        "sequence": 1,
+        "hash": "41223432f4cc813a42c24a9b4fc9a00915a644688c7612befc5c5b82527dd61e",
         "registered_at": "2027-01-11T07:50:03Z",
-        "signature": "ed25519:3qAtaAEwV4UHW4Wr7UhCiWSd48owt7C1vNcqgr9outFeA9e59VEeJCVmMKSfoVnTq26hyaYoPMWtYQNdMCLypac6"
+        "signature": "ed25519:5Qt7syGX289KJjmpnHu8V1vcd2rKgQsCHg4mCeioT5yFcQDZZn5gpK5g2ag1rx9f3bYPh6eXaTtE1aVf1WLfcZ3X"
       }
     },
     {
@@ -96,17 +96,18 @@
         "service": "site_audit",
         "extensions": {}
       },
-      "hash": "9c63ff05f43e0133d860cd1e031e7c46703db4e58098fe66bbe6211d4b3c6204",
+      "document_hash": "9c63ff05f43e0133d860cd1e031e7c46703db4e58098fe66bbe6211d4b3c6204",
       "signatures": [
         {
           "role": "provider",
-          "signature": "ed25519:4HXHhv8nxHciTBCh5VgvGhEHcnQdqsMKskPWp4q9d4zZF8obSkQhMYsTv8RfKbyhJPeD9QB5iBZevX8S8RVS1bfD"
+          "signature": "ed25519:5AtK57HybBShvSPrKT4bsXBegPhbZJ23bTWNyACZ3bb5h6c5MZMhvsqiqQirEzFLHzd39Ec4xEhto9SGx8VDoGdU"
         }
       ],
       "registration": {
-        "sequence": 2,
+        "hash": "a774ae6bf8503b796c5a2b68dcdb96caa43fb760b799f10baba1ae50c01a88df",
+        "previous_hash": "41223432f4cc813a42c24a9b4fc9a00915a644688c7612befc5c5b82527dd61e",
         "registered_at": "2027-01-11T08:06:01Z",
-        "signature": "ed25519:4753dUFZcjLeQbuprRtM4wNudYGejM4dqeEiN5HPd2gjVSZZVxmiSi2Z6BLuKUc7ZYUFKARhoZHG4yLfpa2gMxFq"
+        "signature": "ed25519:3kp3y81NVpvhkxSfkxP2ofj5VJdkh5gfRYNhTRPjNTNsdshVEC1NcPepSVUJQz8cbLnbmSZn3QQbsLZmuw8guPj2"
       }
     },
     {
@@ -125,17 +126,18 @@
         "issued_at": "2027-01-12T13:40:00Z",
         "extensions": {}
       },
-      "hash": "4cb9c7fd038dac84a0becbff8d0be9bda7072eec6ed27e807da0831c02beb150",
+      "document_hash": "4cb9c7fd038dac84a0becbff8d0be9bda7072eec6ed27e807da0831c02beb150",
       "signatures": [
         {
           "role": "provider",
-          "signature": "ed25519:3PNCgtJaRmLMrzfMVpSC1REMRzkdLU7yAwVMYVT7dx2PP1YQoQCwkBU8KM3hsa8gpD57BFYcALrEoR8f9c2dRJhu"
+          "signature": "ed25519:SSPU1FyArmtgaScUutACWeMH8YYfNzEPeUCyezEgXrdUwBYEAuD2rn7eQ9Zmi4jprV4gvUs7C5yfq9LDun7aBNv"
         }
       ],
       "registration": {
-        "sequence": 3,
+        "hash": "d29c9b956732e69c6ea443695aa1cb4a76c0f3bf3fd02d7855115cf27eb6e061",
+        "previous_hash": "a774ae6bf8503b796c5a2b68dcdb96caa43fb760b799f10baba1ae50c01a88df",
         "registered_at": "2027-01-12T13:40:05Z",
-        "signature": "ed25519:XxJGxVP4PhNNPGer5vznVbPrbuzeu4ohGrgibHpwW2yzozAvB8mVmgydKESJWR3gZBLQZ478Pu57Hw6RKoKMmUs"
+        "signature": "ed25519:4tomjj9Mx9gfzLLrwTLhNEQEuGbwRHVoVPeYgxb2L6Vng8x8SpTebHCRZHsUneD2w2CYeBxQQZnikbaYEUXBUBk6"
       }
     },
     {
@@ -152,17 +154,18 @@
         "charge_hash": "4cb9c7fd038dac84a0becbff8d0be9bda7072eec6ed27e807da0831c02beb150",
         "extensions": {}
       },
-      "hash": "8bd6001d3055cef149804e491c08660741ac424e7351abb10ea096317df9ab6d",
+      "document_hash": "8bd6001d3055cef149804e491c08660741ac424e7351abb10ea096317df9ab6d",
       "signatures": [
         {
           "role": "registry",
-          "signature": "ed25519:3QKM7JSyF7ibm9SKrtDhrsZpi3sQDoKXRKbhPPfLEZk4Uz54dqi8yGwo24ARXg62R4XGpjRcBpCBN2iMHmkwuaA1"
+          "signature": "ed25519:51rWVjuaFVvywiYRZsYjF7JAVCmad3Awk19cXSg9YUR6B6YuojfwtB99uYeZVD9GFMKwLK9RXQFRHUY5rhtCqKko"
         }
       ],
       "registration": {
-        "sequence": 4,
+        "hash": "f02b1a15b91cc6714693c7bca04e9c599070ebae2aa2d4fa5422a4f93543fc32",
+        "previous_hash": "d29c9b956732e69c6ea443695aa1cb4a76c0f3bf3fd02d7855115cf27eb6e061",
         "registered_at": "2027-01-15T13:40:05Z",
-        "signature": "ed25519:5m8G9qEu6cJ25VCBjkUNT7PJnGFVSduaNv6VNsjJk7BRAoscDkBMtCMjyWKJvbUahG7SDhKqMJCA7a3xg3tGVnLo"
+        "signature": "ed25519:4riSXgk8Kg5EbJDm6jGsbYQ32Uyz6cC3Ni858CMfYBPLW8TEbgbY1ZpmWUB771rXktbJW4jnmnk1JNXhy9hiTBmB"
       }
     }
   ],

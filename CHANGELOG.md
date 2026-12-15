@@ -4,11 +4,17 @@
 
 ### 2026-12-15
 
-These changes break the records of 14 December: the registration has a new member and a new signed message, and a Charge needs `event_hash`.
+These changes break the records of 14 December: a record has `document_hash` in place of `hash`, each signature covers a marker, the registration has new members and a new signed message, and a Charge needs `event_hash`.
+
+Records and signatures:
+
+- In a record, the member `hash` has the new name `document_hash`. The member `hash` of the registration keeps its name.
+- The signed message has a marker before the 32 bytes of the hash: `osa:document:` for each signature under Terms, a Charge or an Event, and `osa:registration:` for the signature of the registry in a registration. The marker is not written in a record, and it has no version. A signer computes the hash from the document and does not sign a hash that it received. Open issue 2 is closed.
 
 Registration and silence:
 
-- The registration has the member `sequence`, the order number of the record in its agreement. The registry signs the hash, the `registered_at` and the `sequence`. Open issue 3 is closed.
+- The registrations of an agreement make one chain. The registration has the member `previous_hash`, the registration hash of the record before it in the agreement, and the member `hash`, its own registration hash. The registration hash is SHA-256 of the canonical form of `document_hash`, `previous_hash` and `registered_at`, and the registry signs it. The first record of an agreement has no `previous_hash`. Open issue 3 is closed.
+- The chain replaces the member `sequence`, the order number, that an earlier draft of the same day had. A record with `sequence` is not valid.
 - Four Event kinds that only the registry issues: `silence`, `no_decision`, `late` and `dormant`. The registry registers such a record when a deadline passes with no answer, and the state changes when the record is registered. `registry` is a value of `issued_by` and a signature role.
 - The moment of a deadline is already late: a document is in time only when its `registered_at` is earlier than the deadline.
 - Section 2.4 says how to add calendar units: months, a local time that does not exist, a local time that occurs two times. The same rules apply to the schedule.
@@ -28,7 +34,7 @@ Schema and tools:
 - The specification states the constraints that were only in the schema: strings are not empty, `period_caps` has an entry, the lengths of keys and signatures in base58, plain file names.
 - `tools/verify.py` registers the records one by one and applies the rules: versions, limits, states, deadlines, the records of the registry, the end of the agreement. It refuses a member written two times and a number that is not an integer, and bad input gives a `FAIL` line, not a traceback. `README.md` lists what it checks and what it does not check.
 - `tools/test_verify.py` has record sets that must pass and record sets that must fail. A workflow builds the examples, runs the check and runs the tests on each pull request.
-- A second example, `examples/silent-acceptance`. The four documents of `examples/single-job` did not change; their registrations did.
+- A second example, `examples/silent-acceptance`. The four documents of `examples/single-job` did not change; their signatures and their registrations did.
 - `docs/flows.md`: the time zone of each flow, the step numbers of flow 3, the `silence` record in each flow with acceptance by silence, the `open` event of each Monday and of each week.
 
 ### 2026-12-14

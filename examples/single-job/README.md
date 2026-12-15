@@ -2,7 +2,7 @@
 
 A client orders one audit of a site at a fixed price of 15 USDC. The provider delivers on time and the client accepts. This is flow 1 in [`docs/flows.md`](../../docs/flows.md#1-one-job).
 
-[`records.json`](records.json) holds the four records in the order of registration, and the two manifests of private content. The first column of the table is the order number that the registry gives in the registration (`sequence`).
+[`records.json`](records.json) holds the four records in the order of registration, and the two manifests of private content. The first column of the table is the position of the record, counted along the chain of registrations from the first record. It is not a member of the record. In `records.json`, the `previous_hash` of each registration is the `hash` of the registration before it, and the first registration has no `previous_hash`.
 
 | # | Document | Signed by | Registered at | What it does |
 |---|---|---|---|---|

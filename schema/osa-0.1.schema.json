@@ -436,7 +436,7 @@
       ]
     },
     "record": {
-      "description": "A document with its hash, the signatures of its authors and the registration by the registry.",
+      "description": "A document with its hash, the signatures of its authors and the registration by the registry. A signature covers a marker and a hash. The marker is not written in the record.",
       "type": "object",
       "properties": {
         "document": {
@@ -446,7 +446,7 @@
             { "$ref": "#/$defs/event" }
           ]
         },
-        "hash": { "$ref": "#/$defs/hash" },
+        "document_hash": { "$ref": "#/$defs/hash" },
         "signatures": {
           "type": "array",
           "minItems": 1,
@@ -461,18 +461,19 @@
           }
         },
         "registration": {
-          "description": "The mark of the registry: the order number in the agreement, the time and the signature.",
+          "description": "The mark of the registry: the hash of the registration, the hash of the registration before it in the agreement, the time and the signature. The first registration of an agreement has no previous_hash.",
           "type": "object",
           "properties": {
-            "sequence": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+            "hash": { "$ref": "#/$defs/hash" },
+            "previous_hash": { "$ref": "#/$defs/hash" },
             "registered_at": { "$ref": "#/$defs/moment" },
             "signature": { "$ref": "#/$defs/signature" }
           },
-          "required": ["sequence", "registered_at", "signature"],
+          "required": ["hash", "registered_at", "signature"],
           "additionalProperties": false
         }
       },
-      "required": ["document", "hash", "signatures"],
+      "required": ["document", "document_hash", "signatures"],
       "additionalProperties": false,
       "allOf": [
         {

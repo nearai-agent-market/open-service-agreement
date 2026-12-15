@@ -6,6 +6,7 @@ and not for a signature.
 """
 import contextlib
 import copy
+import hashlib
 import io
 import itertools
 import json
@@ -13,6 +14,8 @@ import pathlib
 import sys
 import tempfile
 import unittest
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 import build_example as build
 import osa
@@ -88,7 +91,7 @@ class Scenario:
         document = {
             **self.ledger.header("event"),
             "event_id": self.new_id(),
-            "terms_hash": self.terms["hash"],
+            "terms_hash": self.terms["document_hash"],
             "kind": kind,
             "issued_by": by,
             "issued_at": at,
@@ -111,7 +114,7 @@ class Scenario:
             "service": "site_audit",
             "quantity": 1,
             "amount": self.terms["document"]["rates"][0].get("fixed_price", "15000000"),
-            "event_hash": opened["hash"],
+            "event_hash": opened["document_hash"],
             "delivery_hash": "cd" * 32,
             "issued_at": at,
             "extensions": {},
@@ -164,7 +167,7 @@ class Examples(Case):
     def test_the_documents_of_the_first_example_keep_their_hashes(self) -> None:
         _, output = build.single_job()
         self.assertEqual(
-            [record["hash"] for record in output["records"]],
+            [record["document_hash"] for record in output["records"]],
             [
                 "2cf7f8444cfdb612f8272f0a33a08dd8659af371d1e6d59a055f381035beb2b7",
                 "645015fc75a77636d6de76bacaa8d92032512f84fa502289889a17ad5441d930",
@@ -262,13 +265,65 @@ class Tool(Case):
 
 
 class Records(Case):
-    """Hash, signatures, order number and registration (section 3)."""
+    """Hash, signatures, registration and the chain of registrations (section 3)."""
 
-    def test_a_number_out_of_order(self) -> None:
+    def test_the_registration_hash_is_the_hash_of_three_members(self) -> None:
+        scenario = self.scenario()
+        note = scenario.event("note", "client", OPENED)
+        first = '{"document_hash":"%s","registered_at":"%s"}' % (scenario.terms["document_hash"], SIGNED)
+        first_hash = hashlib.sha256(first.encode("utf-8")).hexdigest()
+        second = '{"document_hash":"%s","previous_hash":"%s","registered_at":"%s"}' % (note["document_hash"], first_hash, OPENED)
+        self.assertEqual(scenario.terms["registration"]["hash"], first_hash)
+        self.assertNotIn("previous_hash", scenario.terms["registration"])
+        self.assertEqual(note["registration"]["previous_hash"], first_hash)
+        self.assertEqual(note["registration"]["hash"], hashlib.sha256(second.encode("utf-8")).hexdigest())
+        self.assertPasses(scenario)
+
+    def test_a_second_record_that_names_no_record(self) -> None:
         scenario = self.scenario()
         document = scenario.event_document("note", "client", OPENED)
-        scenario.ledger.records.append(scenario.ledger.record(document, OPENED, 3))
-        self.assertFails(scenario, "2 is the next number")
+        scenario.ledger.records.append(scenario.ledger.record(document, OPENED, None))
+        self.assertFails(scenario, "record 2: the registration has no previous_hash")
+
+    def test_a_first_record_that_names_a_record(self) -> None:
+        scenario = self.scenario()
+        scenario.terms["registration"] = scenario.ledger.registration(scenario.terms["document_hash"], SIGNED, "ab" * 32)
+        self.assertFails(scenario, "record 1: the first record of an agreement has no previous_hash")
+
+    def test_a_record_that_names_an_unknown_record(self) -> None:
+        scenario = self.scenario()
+        document = scenario.event_document("note", "client", OPENED)
+        scenario.ledger.records.append(scenario.ledger.record(document, OPENED, "ab" * 32))
+        self.assertFails(scenario, "record 2: previous_hash does not name the registration of the record before")
+
+    def test_two_records_after_one_record(self) -> None:
+        scenario = self.scenario()
+        scenario.event("note", "client", OPENED)
+        document = scenario.event_document("note", "provider", OPENED)
+        scenario.ledger.records.append(scenario.ledger.record(document, OPENED, scenario.terms["registration"]["hash"]))
+        self.assertFails(scenario, "record 3: previous_hash names a record that a different record follows already")
+
+    def test_records_in_a_changed_order(self) -> None:
+        scenario = self.scenario()
+        scenario.event("note", "client", OPENED)
+        scenario.event("note", "provider", OPENED)
+        records = scenario.ledger.records
+        records[1], records[2] = records[2], records[1]
+        self.assertFails(scenario, "record 2: previous_hash does not name the registration of the record before")
+
+    def test_a_record_taken_out_of_the_chain(self) -> None:
+        scenario = self.scenario()
+        scenario.event("note", "client", OPENED)
+        scenario.event("note", "provider", OPENED)
+        del scenario.ledger.records[1]
+        self.assertFails(scenario, "record 2: previous_hash does not name the registration of the record before")
+
+    def test_a_registration_that_the_registry_makes_again(self) -> None:
+        scenario = self.scenario()
+        first = scenario.event("note", "client", OPENED)
+        scenario.event("note", "provider", "2027-01-11T08:06:03Z")
+        first["registration"] = scenario.ledger.registration(first["document_hash"], "2027-01-11T08:06:02Z", scenario.terms["registration"]["hash"])
+        self.assertFails(scenario, "record 3: previous_hash does not name the registration of the record before")
 
     def test_a_time_that_goes_back(self) -> None:
         scenario = self.scenario()
@@ -285,32 +340,88 @@ class Records(Case):
     def test_a_changed_registration_time(self) -> None:
         scenario = self.scenario()
         scenario.event("note", "client", OPENED)["registration"]["registered_at"] = "2027-01-11T08:06:02Z"
-        self.assertFails(scenario, "the registry signature is not valid")
+        self.assertFails(scenario, "the hash of the registration does not match the registration")
 
-    def test_a_changed_order_number_in_a_signed_registration(self) -> None:
+    def test_a_changed_registration_time_with_a_new_hash(self) -> None:
         scenario = self.scenario()
-        record = scenario.ledger.record(scenario.event_document("note", "client", OPENED), OPENED, 3)
-        record["registration"]["sequence"] = 2
-        scenario.ledger.records.append(record)
-        self.assertFails(scenario, "the registry signature is not valid")
+        registration = scenario.event("note", "client", OPENED)["registration"]
+        registration["registered_at"] = "2027-01-11T08:06:02Z"
+        registration["hash"] = osa.registration_hash(scenario.ledger.records[1]["document_hash"], registration["registered_at"], registration["previous_hash"])
+        self.assertFails(scenario, "the registration signature is not valid")
 
-    def test_a_registration_with_no_order_number_in_the_signature(self) -> None:
+    def test_a_changed_hash_of_a_registration(self) -> None:
+        scenario = self.scenario()
+        scenario.event("note", "client", OPENED)["registration"]["hash"] = "ab" * 32
+        self.assertFails(scenario, "the hash of the registration does not match the registration")
+
+    def test_a_registration_with_no_previous_hash_in_the_signature(self) -> None:
         scenario = self.scenario()
         record = scenario.event("note", "client", OPENED)
-        signed = osa.document_hash({"hash": record["hash"], "registered_at": OPENED})
-        record["registration"]["signature"] = osa.sign_hash(scenario.ledger.keys["registry"], signed)
-        self.assertFails(scenario, "the registry signature is not valid")
+        signed = osa.registration_hash(record["document_hash"], OPENED)
+        record["registration"]["signature"] = osa.sign_registration(scenario.ledger.keys["registry"], signed)
+        self.assertFails(scenario, "the registration signature is not valid")
+
+    def test_a_registration_signed_over_the_document_hash(self) -> None:
+        scenario = self.scenario()
+        record = scenario.event("note", "client", OPENED)
+        record["registration"]["signature"] = osa.sign_registration(scenario.ledger.keys["registry"], record["document_hash"])
+        self.assertFails(scenario, "the registration signature is not valid")
+
+    def test_the_signed_message_is_the_marker_and_the_hash(self) -> None:
+        document = osa.signed_message(osa.DOCUMENT_MARKER, "ab" * 32)
+        registration = osa.signed_message(osa.REGISTRATION_MARKER, "ab" * 32)
+        self.assertEqual(document, b"osa:document:" + b"\xab" * 32)
+        self.assertEqual(registration, b"osa:registration:" + b"\xab" * 32)
+        self.assertEqual((len(document), len(registration)), (45, 49))
+
+    def test_the_signatures_of_an_example_cover_the_marker_and_the_hash(self) -> None:
+        _, output = build.single_job()
+        charge = output["records"][2]
+        terms = output["records"][0]["document"]
+
+        def check(public_key: str, signature: str, message: bytes) -> None:
+            key = Ed25519PublicKey.from_public_bytes(osa.b58decode(public_key.removeprefix("ed25519:")))
+            key.verify(osa.b58decode(signature.removeprefix("ed25519:")), message)
+
+        provider = terms["parties"]["provider"]["public_key"]
+        check(provider, charge["signatures"][0]["signature"], b"osa:document:" + bytes.fromhex(charge["document_hash"]))
+        registration = charge["registration"]
+        check(terms["registry"]["public_key"], registration["signature"], b"osa:registration:" + bytes.fromhex(registration["hash"]))
+
+    def test_a_document_signature_with_no_marker(self) -> None:
+        scenario = self.scenario()
+        record = scenario.event("note", "client", OPENED)
+        record["signatures"][0]["signature"] = osa.sign(scenario.ledger.keys["client"], bytes.fromhex(record["document_hash"]))
+        self.assertFails(scenario, "the client signature is not valid")
+
+    def test_a_registration_signature_with_no_marker(self) -> None:
+        scenario = self.scenario()
+        registration = scenario.event("note", "client", OPENED)["registration"]
+        registration["signature"] = osa.sign(scenario.ledger.keys["registry"], bytes.fromhex(registration["hash"]))
+        self.assertFails(scenario, "the registration signature is not valid")
+
+    def test_a_document_signature_with_the_registration_marker(self) -> None:
+        scenario = self.scenario()
+        record = scenario.event("note", "client", OPENED)
+        record["signatures"][0]["signature"] = osa.sign_registration(scenario.ledger.keys["client"], record["document_hash"])
+        self.assertFails(scenario, "the client signature is not valid")
+
+    def test_a_registration_signature_with_the_document_marker(self) -> None:
+        scenario = self.scenario()
+        registration = scenario.event("note", "client", OPENED)["registration"]
+        registration["signature"] = osa.sign_document(scenario.ledger.keys["registry"], registration["hash"])
+        self.assertFails(scenario, "the registration signature is not valid")
 
     def test_a_signature_of_another_role(self) -> None:
         scenario = self.scenario()
         record = scenario.event("note", "client", OPENED)
-        record["signatures"][0]["signature"] = osa.sign_hash(scenario.ledger.keys["provider"], record["hash"])
+        record["signatures"][0]["signature"] = osa.sign_document(scenario.ledger.keys["provider"], record["document_hash"])
         self.assertFails(scenario, "the client signature is not valid")
 
     def test_a_changed_document(self) -> None:
         scenario = self.scenario()
         scenario.job()["document"]["amount"] = "1"
-        self.assertFails(scenario, "the hash does not match the document")
+        self.assertFails(scenario, "document_hash does not match the document")
 
     def test_a_role_that_signs_two_times(self) -> None:
         scenario = self.scenario()
@@ -361,7 +472,7 @@ class Records(Case):
 class Terms(Case):
     def change_terms(self, scenario: Scenario, at: str, **members) -> dict:
         document = copy.deepcopy(scenario.terms["document"])
-        document.update({"version": 2, "previous_hash": scenario.terms["hash"], "offer_expires_at": at, "effective_at": "2027-01-14T08:00:00Z"})
+        document.update({"version": 2, "previous_hash": scenario.terms["document_hash"], "offer_expires_at": at, "effective_at": "2027-01-14T08:00:00Z"})
         document.update(members)
         return scenario.ledger.register(document, at)
 
@@ -422,7 +533,7 @@ class Terms(Case):
         scenario = self.scenario(change)
         opened = scenario.open()
         second = self.change_terms(scenario, "2027-01-12T08:00:00Z", limits={"total_cap": "30000000"})
-        scenario.charge(opened, "2027-01-14T09:00:00Z", terms_hash=second["hash"])
+        scenario.charge(opened, "2027-01-14T09:00:00Z", terms_hash=second["document_hash"])
         self.assertFails(scenario, "terms_hash is not the one of the open event")
         scenario.ledger.records.pop()
         scenario.charge(opened, "2027-01-14T09:00:00Z")
@@ -471,7 +582,7 @@ class Charges(Case):
     def test_a_charge_that_names_a_cancelled_open(self) -> None:
         scenario = self.scenario()
         opened = scenario.open()
-        scenario.event("cancel", "provider", "2027-01-11T09:00:00Z", event_hash=opened["hash"])
+        scenario.event("cancel", "provider", "2027-01-11T09:00:00Z", event_hash=opened["document_hash"])
         scenario.charge(opened)
         self.assertFails(scenario, "the open event is cancelled")
 
@@ -522,7 +633,7 @@ class Charges(Case):
         scenario.charge(opened, "2027-01-12T14:00:00Z")
         self.assertFails(scenario, "the unit has a charge already, and that charge is pending")
         scenario.ledger.records.pop()
-        scenario.event("accept", "client", "2027-01-12T14:00:00Z", charge_hash=first["hash"])
+        scenario.event("accept", "client", "2027-01-12T14:00:00Z", charge_hash=first["document_hash"])
         scenario.charge(opened, "2027-01-12T15:00:00Z")
         self.assertFails(scenario, "the unit has a charge already, and that charge is accepted")
 
@@ -530,7 +641,7 @@ class Charges(Case):
         scenario = self.scenario()
         opened = scenario.open()
         first = scenario.charge(opened)
-        scenario.event("cancel", "provider", "2027-01-12T14:00:00Z", charge_hash=first["hash"])
+        scenario.event("cancel", "provider", "2027-01-12T14:00:00Z", charge_hash=first["document_hash"])
         scenario.charge(opened, "2027-01-12T15:00:00Z")
         self.assertPasses(scenario)
 
@@ -543,8 +654,8 @@ class Charges(Case):
         scenario = self.scenario(change)
         first = scenario.charge(scenario.open("2027-01-11T08:30:00Z"), "2027-01-11T09:00:00Z")
         second = scenario.charge(scenario.open("2027-01-11T09:30:00Z"), "2027-01-11T10:00:00Z")
-        scenario.event("silence", "registry", "2027-01-14T09:00:00Z", charge_hash=first["hash"])
-        scenario.event("silence", "registry", "2027-01-14T10:00:00Z", charge_hash=second["hash"])
+        scenario.event("silence", "registry", "2027-01-14T09:00:00Z", charge_hash=first["document_hash"])
+        scenario.event("silence", "registry", "2027-01-14T10:00:00Z", charge_hash=second["document_hash"])
         third = scenario.open("2027-01-18T07:00:00Z")
         scenario.charge(third, "2027-01-18T07:59:59Z")
         self.assertFails(scenario, "a period cap of the agreement")
@@ -555,15 +666,15 @@ class Charges(Case):
     def test_the_end_of_the_term(self) -> None:
         scenario = self.scenario(cap_of("60000000"))
         first = scenario.job()
-        scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=first["hash"])
+        scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=first["document_hash"])
         second = scenario.charge(scenario.open("2027-01-18T08:30:00Z"), "2027-01-18T09:00:00Z")
-        scenario.event("silence", "registry", "2027-01-21T09:00:00Z", charge_hash=second["hash"])
+        scenario.event("silence", "registry", "2027-01-21T09:00:00Z", charge_hash=second["document_hash"])
         opened = scenario.open("2027-01-25T07:00:00Z")
         scenario.charge(opened, "2027-01-25T08:00:00Z")
         self.assertFails(scenario, "the agreement has ended")
         scenario.ledger.records.pop()
         third = scenario.charge(opened, "2027-01-25T07:59:59Z")
-        scenario.event("accept", "client", "2027-01-26T10:00:00Z", charge_hash=third["hash"])
+        scenario.event("accept", "client", "2027-01-26T10:00:00Z", charge_hash=third["document_hash"])
         self.assertPasses(scenario)
         scenario.open("2027-01-26T11:00:00Z")
         self.assertFails(scenario, "the agreement has ended")
@@ -575,9 +686,9 @@ class Schedule(Case):
     def test_a_weekly_job(self) -> None:
         scenario = self.scenario(weekly)
         first = scenario.charge(scenario.open(scheduled_at=MONDAY_1))
-        scenario.event("accept", "client", "2027-01-13T07:15:02Z", charge_hash=first["hash"])
+        scenario.event("accept", "client", "2027-01-13T07:15:02Z", charge_hash=first["document_hash"])
         second = scenario.charge(scenario.open("2027-01-18T08:10:00Z", scheduled_at=MONDAY_2), "2027-01-19T10:00:00Z")
-        scenario.event("silence", "registry", "2027-01-22T10:00:00Z", charge_hash=second["hash"])
+        scenario.event("silence", "registry", "2027-01-22T10:00:00Z", charge_hash=second["document_hash"])
         self.assertPasses(scenario)
 
     def test_an_open_with_no_scheduled_at(self) -> None:
@@ -606,7 +717,7 @@ class Schedule(Case):
         scenario.open("2027-01-11T09:00:00Z", scheduled_at=MONDAY_1)
         self.assertFails(scenario, "the scheduled unit has an open event already")
         scenario.ledger.records.pop()
-        scenario.event("cancel", "provider", "2027-01-11T08:30:00Z", event_hash=first["hash"])
+        scenario.event("cancel", "provider", "2027-01-11T08:30:00Z", event_hash=first["document_hash"])
         scenario.open("2027-01-11T09:00:00Z", scheduled_at=MONDAY_1)
         self.assertPasses(scenario)
 
@@ -614,17 +725,17 @@ class Schedule(Case):
         scenario = self.scenario(weekly)
         first = scenario.open(scheduled_at=MONDAY_1)
         scenario.charge(first, "2027-01-11T08:20:00Z")
-        scenario.event("cancel", "provider", "2027-01-11T08:30:00Z", event_hash=first["hash"])
+        scenario.event("cancel", "provider", "2027-01-11T08:30:00Z", event_hash=first["document_hash"])
         scenario.charge(scenario.open("2027-01-11T09:00:00Z", scheduled_at=MONDAY_1), "2027-01-11T09:30:00Z")
         self.assertFails(scenario, "the unit has a charge already, and that charge is pending")
 
     def test_the_delivery_deadline_counts_from_the_scheduled_moment(self) -> None:
         scenario = self.scenario(weekly)
         opened = scenario.open(scheduled_at=MONDAY_1)
-        scenario.event("late", "registry", "2027-01-13T07:59:59Z", event_hash=opened["hash"])
+        scenario.event("late", "registry", "2027-01-13T07:59:59Z", event_hash=opened["document_hash"])
         self.assertFails(scenario, "registered before the delivery deadline")
         scenario.ledger.records.pop()
-        scenario.event("late", "registry", "2027-01-13T08:00:00Z", event_hash=opened["hash"])
+        scenario.event("late", "registry", "2027-01-13T08:00:00Z", event_hash=opened["document_hash"])
         self.assertPasses(scenario)
 
     def test_a_late_scheduled_unit_with_no_open(self) -> None:
@@ -678,7 +789,7 @@ class Statements(Case):
         scenario.open("2027-01-18T07:59:59Z")
         self.assertFails(scenario, "the service has an open event in this statement period already")
         scenario.ledger.records.pop()
-        scenario.event("cancel", "provider", "2027-01-12T09:00:00Z", event_hash=first["hash"])
+        scenario.event("cancel", "provider", "2027-01-12T09:00:00Z", event_hash=first["document_hash"])
         scenario.open("2027-01-18T07:59:59Z")
         self.assertPasses(scenario)
 
@@ -728,18 +839,18 @@ class Pointers(Case):
     def test_an_accept_that_points_to_an_event(self) -> None:
         scenario = self.scenario()
         opened = scenario.open()
-        scenario.event("accept", "client", CHARGED, charge_hash=opened["hash"])
+        scenario.event("accept", "client", CHARGED, charge_hash=opened["document_hash"])
         self.assertFails(scenario, "charge_hash does not name a registered charge")
 
     def test_a_note_that_points_to_the_terms(self) -> None:
         scenario = self.scenario()
-        scenario.event("note", "client", OPENED, event_hash=scenario.terms["hash"])
+        scenario.event("note", "client", OPENED, event_hash=scenario.terms["document_hash"])
         self.assertFails(scenario, "event_hash does not name a registered event")
 
     def test_a_decide_that_points_to_an_open(self) -> None:
         scenario = self.scenario(with_dispute)
         opened = scenario.open()
-        scenario.event("decide", "arbiter", CHARGED, event_hash=opened["hash"], amount="0", body_hash=BODY)
+        scenario.event("decide", "arbiter", CHARGED, event_hash=opened["document_hash"], amount="0", body_hash=BODY)
         self.assertFails(scenario, "event_hash does not name a contest")
 
     def test_an_event_under_a_version_that_is_not_in_force(self) -> None:
@@ -754,46 +865,46 @@ class Silence(Case):
     def test_an_accept_one_second_before_the_deadline(self) -> None:
         scenario = self.scenario()
         charge = scenario.job()
-        scenario.event("accept", "client", "2027-01-15T13:40:04Z", charge_hash=charge["hash"])
+        scenario.event("accept", "client", "2027-01-15T13:40:04Z", charge_hash=charge["document_hash"])
         self.assertPasses(scenario)
 
     def test_an_accept_in_the_second_of_the_deadline(self) -> None:
         scenario = self.scenario()
         charge = scenario.job()
-        scenario.event("accept", "client", ACCEPTANCE_DEADLINE, charge_hash=charge["hash"])
+        scenario.event("accept", "client", ACCEPTANCE_DEADLINE, charge_hash=charge["document_hash"])
         self.assertFails(scenario, "a silence record of the registry is due since 2027-01-15T13:40:05Z")
 
     def test_a_contest_in_the_second_of_the_deadline(self) -> None:
         scenario = self.scenario()
         charge = scenario.job()
-        scenario.event("contest", "client", ACCEPTANCE_DEADLINE, charge_hash=charge["hash"], body_hash=BODY)
+        scenario.event("contest", "client", ACCEPTANCE_DEADLINE, charge_hash=charge["document_hash"], body_hash=BODY)
         self.assertFails(scenario, "a silence record of the registry is due")
 
     def test_a_silence_record_before_the_deadline(self) -> None:
         scenario = self.scenario()
         charge = scenario.job()
-        scenario.event("silence", "registry", "2027-01-15T13:40:04Z", charge_hash=charge["hash"])
+        scenario.event("silence", "registry", "2027-01-15T13:40:04Z", charge_hash=charge["document_hash"])
         self.assertFails(scenario, "registered before the acceptance deadline")
 
     def test_an_accept_after_the_silence_record(self) -> None:
         scenario = self.scenario()
         charge = scenario.job()
-        scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=charge["hash"])
-        scenario.event("accept", "client", "2027-01-15T14:00:00Z", charge_hash=charge["hash"])
+        scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=charge["document_hash"])
+        scenario.event("accept", "client", "2027-01-15T14:00:00Z", charge_hash=charge["document_hash"])
         self.assertFails(scenario, "the charge is accepted, not pending")
 
     def test_a_contest_after_the_silence_record(self) -> None:
         scenario = self.scenario()
         charge = scenario.job()
-        scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=charge["hash"])
-        scenario.event("contest", "client", "2027-01-15T14:00:00Z", charge_hash=charge["hash"], body_hash=BODY)
+        scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=charge["document_hash"])
+        scenario.event("contest", "client", "2027-01-15T14:00:00Z", charge_hash=charge["document_hash"], body_hash=BODY)
         self.assertFails(scenario, "the charge is accepted, not pending")
 
     def test_a_silence_record_for_an_accepted_charge(self) -> None:
         scenario = self.scenario()
         charge = scenario.job()
-        scenario.event("accept", "client", "2027-01-13T07:15:02Z", charge_hash=charge["hash"])
-        scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=charge["hash"])
+        scenario.event("accept", "client", "2027-01-13T07:15:02Z", charge_hash=charge["document_hash"])
+        scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=charge["document_hash"])
         self.assertFails(scenario, "the charge is accepted, not pending")
 
     def test_another_document_before_the_silence_record(self) -> None:
@@ -805,14 +916,21 @@ class Silence(Case):
     def test_a_silence_record_that_a_party_signs(self) -> None:
         scenario = self.scenario()
         charge = scenario.job()
-        record = scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=charge["hash"])
-        record["signatures"][0]["signature"] = osa.sign_hash(scenario.ledger.keys["provider"], record["hash"])
+        record = scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=charge["document_hash"])
+        record["signatures"][0]["signature"] = osa.sign_document(scenario.ledger.keys["provider"], record["document_hash"])
+        self.assertFails(scenario, "the registry signature is not valid")
+
+    def test_a_silence_record_signed_with_the_registration_marker(self) -> None:
+        scenario = self.scenario()
+        charge = scenario.job()
+        record = scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=charge["document_hash"])
+        record["signatures"][0]["signature"] = osa.sign_registration(scenario.ledger.keys["registry"], record["document_hash"])
         self.assertFails(scenario, "the registry signature is not valid")
 
     def test_a_silence_record_that_a_party_issues(self) -> None:
         scenario = self.scenario()
         charge = scenario.job()
-        scenario.event("silence", "provider", ACCEPTANCE_DEADLINE, charge_hash=charge["hash"])
+        scenario.event("silence", "provider", ACCEPTANCE_DEADLINE, charge_hash=charge["document_hash"])
         self.assertFails(scenario, "issued_by")
 
     def test_a_charge_rejected_by_silence_counts_as_zero_and_frees_its_open(self) -> None:
@@ -821,7 +939,7 @@ class Silence(Case):
 
         scenario = self.scenario(change)
         charge = scenario.job()
-        scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=charge["hash"])
+        scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=charge["document_hash"])
         scenario.charge(scenario.ledger.records[1], "2027-01-15T14:00:00Z")
         self.assertPasses(scenario)
 
@@ -832,16 +950,16 @@ class Silence(Case):
 
         scenario = self.scenario(change)
         charge = scenario.job()
-        scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=charge["hash"])
-        contest = scenario.event("contest", "provider", "2027-01-15T15:00:00Z", charge_hash=charge["hash"], body_hash=BODY)
-        scenario.event("note", "client", "2027-01-16T10:00:00Z", event_hash=contest["hash"], body_hash=BODY)
-        scenario.event("decide", "arbiter", "2027-01-16T11:00:00Z", event_hash=contest["hash"], amount="9000000", body_hash=BODY)
+        scenario.event("silence", "registry", ACCEPTANCE_DEADLINE, charge_hash=charge["document_hash"])
+        contest = scenario.event("contest", "provider", "2027-01-15T15:00:00Z", charge_hash=charge["document_hash"], body_hash=BODY)
+        scenario.event("note", "client", "2027-01-16T10:00:00Z", event_hash=contest["document_hash"], body_hash=BODY)
+        scenario.event("decide", "arbiter", "2027-01-16T11:00:00Z", event_hash=contest["document_hash"], amount="9000000", body_hash=BODY)
         self.assertPasses(scenario)
 
     def test_the_provider_contests_a_pending_charge(self) -> None:
         scenario = self.scenario(with_dispute)
         charge = scenario.job()
-        scenario.event("contest", "provider", "2027-01-13T09:20:14Z", charge_hash=charge["hash"], body_hash=BODY)
+        scenario.event("contest", "provider", "2027-01-13T09:20:14Z", charge_hash=charge["document_hash"], body_hash=BODY)
         self.assertFails(scenario, "only a charge that was rejected by silence")
 
     def test_a_clock_change(self) -> None:
@@ -854,10 +972,10 @@ class Silence(Case):
         # 03:30 in Kyiv on 27 March. On 28 March the clock goes from 03:00 to 04:00, so the deadline is 04:30.
         scenario = self.scenario(change, registered_at="2027-03-26T07:00:00Z")
         charge = scenario.charge(scenario.open("2027-03-26T09:00:00Z"), "2027-03-27T01:30:00Z")
-        scenario.event("silence", "registry", "2027-03-28T00:30:00Z", charge_hash=charge["hash"])
+        scenario.event("silence", "registry", "2027-03-28T00:30:00Z", charge_hash=charge["document_hash"])
         self.assertFails(scenario, "registered before the acceptance deadline")
         scenario.ledger.records.pop()
-        scenario.event("accept", "client", "2027-03-28T01:29:59Z", charge_hash=charge["hash"])
+        scenario.event("accept", "client", "2027-03-28T01:29:59Z", charge_hash=charge["document_hash"])
         self.assertPasses(scenario)
 
 
@@ -865,54 +983,54 @@ class Disputes(Case):
     def dispute(self) -> tuple[Scenario, dict, dict]:
         scenario = self.scenario(with_dispute)
         charge = scenario.job()
-        contest = scenario.event("contest", "client", "2027-01-13T09:20:14Z", charge_hash=charge["hash"], body_hash=BODY)
+        contest = scenario.event("contest", "client", "2027-01-13T09:20:14Z", charge_hash=charge["document_hash"], body_hash=BODY)
         return scenario, charge, contest
 
     def test_a_decision(self) -> None:
         scenario, _, contest = self.dispute()
-        scenario.event("note", "provider", "2027-01-14T16:05:31Z", event_hash=contest["hash"], body_hash=BODY)
-        scenario.event("decide", "arbiter", "2027-01-15T11:30:47Z", event_hash=contest["hash"], amount="9000000", body_hash=BODY)
+        scenario.event("note", "provider", "2027-01-14T16:05:31Z", event_hash=contest["document_hash"], body_hash=BODY)
+        scenario.event("decide", "arbiter", "2027-01-15T11:30:47Z", event_hash=contest["document_hash"], amount="9000000", body_hash=BODY)
         self.assertPasses(scenario)
 
     def test_a_decision_before_the_answer(self) -> None:
         scenario, _, contest = self.dispute()
-        scenario.event("note", "client", "2027-01-14T10:00:00Z", event_hash=contest["hash"], body_hash=BODY)
-        scenario.event("decide", "arbiter", "2027-01-15T09:20:13Z", event_hash=contest["hash"], amount="9000000", body_hash=BODY)
+        scenario.event("note", "client", "2027-01-14T10:00:00Z", event_hash=contest["document_hash"], body_hash=BODY)
+        scenario.event("decide", "arbiter", "2027-01-15T09:20:13Z", event_hash=contest["document_hash"], amount="9000000", body_hash=BODY)
         self.assertFails(scenario, "the arbiter decides before the answer and before the response deadline")
         scenario.ledger.records.pop()
-        scenario.event("decide", "arbiter", "2027-01-15T09:20:14Z", event_hash=contest["hash"], amount="9000000", body_hash=BODY)
+        scenario.event("decide", "arbiter", "2027-01-15T09:20:14Z", event_hash=contest["document_hash"], amount="9000000", body_hash=BODY)
         self.assertPasses(scenario)
 
     def test_an_award_above_the_charge(self) -> None:
         scenario, _, contest = self.dispute()
-        scenario.event("decide", "arbiter", "2027-01-15T11:30:47Z", event_hash=contest["hash"], amount="999000000", body_hash=BODY)
+        scenario.event("decide", "arbiter", "2027-01-15T11:30:47Z", event_hash=contest["document_hash"], amount="999000000", body_hash=BODY)
         self.assertFails(scenario, "the awarded amount is above the amount of the charge")
 
     def test_a_second_decision(self) -> None:
         scenario, _, contest = self.dispute()
-        scenario.event("decide", "arbiter", "2027-01-15T11:30:47Z", event_hash=contest["hash"], amount="9000000", body_hash=BODY)
-        scenario.event("decide", "arbiter", "2027-01-15T11:40:00Z", event_hash=contest["hash"], amount="15000000", body_hash=BODY)
+        scenario.event("decide", "arbiter", "2027-01-15T11:30:47Z", event_hash=contest["document_hash"], amount="9000000", body_hash=BODY)
+        scenario.event("decide", "arbiter", "2027-01-15T11:40:00Z", event_hash=contest["document_hash"], amount="15000000", body_hash=BODY)
         self.assertFails(scenario, "the dispute is closed")
 
     def test_a_decision_in_the_second_of_the_deadline(self) -> None:
         scenario, _, contest = self.dispute()
-        scenario.event("decide", "arbiter", "2027-01-18T09:20:14Z", event_hash=contest["hash"], amount="9000000", body_hash=BODY)
+        scenario.event("decide", "arbiter", "2027-01-18T09:20:14Z", event_hash=contest["document_hash"], amount="9000000", body_hash=BODY)
         self.assertFails(scenario, "a no_decision record of the registry is due since 2027-01-18T09:20:14Z")
 
     def test_a_no_decision_record(self) -> None:
         scenario, _, contest = self.dispute()
-        scenario.event("no_decision", "registry", "2027-01-18T09:20:13Z", event_hash=contest["hash"])
+        scenario.event("no_decision", "registry", "2027-01-18T09:20:13Z", event_hash=contest["document_hash"])
         self.assertFails(scenario, "registered before the decision deadline")
         scenario.ledger.records.pop()
-        scenario.event("no_decision", "registry", "2027-01-18T09:20:14Z", event_hash=contest["hash"])
+        scenario.event("no_decision", "registry", "2027-01-18T09:20:14Z", event_hash=contest["document_hash"])
         self.assertPasses(scenario)
-        scenario.event("decide", "arbiter", "2027-01-18T10:00:00Z", event_hash=contest["hash"], amount="9000000", body_hash=BODY)
+        scenario.event("decide", "arbiter", "2027-01-18T10:00:00Z", event_hash=contest["document_hash"], amount="9000000", body_hash=BODY)
         self.assertFails(scenario, "the dispute is closed")
 
     def test_a_contest_with_no_arbiter_rejects_the_charge(self) -> None:
         scenario = self.scenario()
         charge = scenario.job()
-        scenario.event("contest", "client", "2027-01-13T09:20:14Z", charge_hash=charge["hash"], body_hash=BODY)
+        scenario.event("contest", "client", "2027-01-13T09:20:14Z", charge_hash=charge["document_hash"], body_hash=BODY)
         scenario.charge(scenario.ledger.records[1], "2027-01-13T10:00:00Z")
         self.assertPasses(scenario)
 
@@ -921,7 +1039,7 @@ class LateAndEnd(Case):
     def test_a_late_unit_and_an_end_with_no_notice(self) -> None:
         scenario = self.scenario()
         opened = scenario.open()
-        scenario.event("late", "registry", DELIVERY_DEADLINE, event_hash=opened["hash"])
+        scenario.event("late", "registry", DELIVERY_DEADLINE, event_hash=opened["document_hash"])
         scenario.charge(opened, "2027-01-13T10:00:00Z")
         scenario.event("end", "client", "2027-01-13T11:00:00Z")
         self.assertPasses(scenario)
@@ -931,9 +1049,9 @@ class LateAndEnd(Case):
     def test_a_late_unit_with_an_accepted_charge_gives_no_end_at_once(self) -> None:
         scenario = self.scenario(cap_of("60000000"))
         opened = scenario.open()
-        scenario.event("late", "registry", DELIVERY_DEADLINE, event_hash=opened["hash"])
+        scenario.event("late", "registry", DELIVERY_DEADLINE, event_hash=opened["document_hash"])
         charge = scenario.charge(opened, "2027-01-13T10:00:00Z")
-        scenario.event("accept", "client", "2027-01-13T10:30:00Z", charge_hash=charge["hash"])
+        scenario.event("accept", "client", "2027-01-13T10:30:00Z", charge_hash=charge["document_hash"])
         scenario.event("end", "client", "2027-01-13T11:00:00Z")
         scenario.open("2027-01-14T10:59:59Z")
         self.assertPasses(scenario)
@@ -941,22 +1059,22 @@ class LateAndEnd(Case):
     def test_a_late_record_before_the_deadline(self) -> None:
         scenario = self.scenario()
         opened = scenario.open()
-        scenario.event("late", "registry", "2027-01-13T08:06:00Z", event_hash=opened["hash"])
+        scenario.event("late", "registry", "2027-01-13T08:06:00Z", event_hash=opened["document_hash"])
         self.assertFails(scenario, "registered before the delivery deadline")
 
     def test_a_late_record_for_a_unit_with_a_charge(self) -> None:
         scenario = self.scenario()
         scenario.job()
-        scenario.event("late", "registry", DELIVERY_DEADLINE, event_hash=scenario.ledger.records[1]["hash"])
+        scenario.event("late", "registry", DELIVERY_DEADLINE, event_hash=scenario.ledger.records[1]["document_hash"])
         self.assertFails(scenario, "a charge for the unit is registered")
 
     def test_a_late_record_for_a_cancelled_open(self) -> None:
         scenario = self.scenario()
         opened = scenario.open()
-        scenario.event("cancel", "provider", "2027-01-12T08:00:00Z", event_hash=opened["hash"])
+        scenario.event("cancel", "provider", "2027-01-12T08:00:00Z", event_hash=opened["document_hash"])
         scenario.event("note", "client", "2027-01-13T09:00:00Z")
         self.assertPasses(scenario)
-        scenario.event("late", "registry", "2027-01-13T09:00:00Z", event_hash=opened["hash"])
+        scenario.event("late", "registry", "2027-01-13T09:00:00Z", event_hash=opened["document_hash"])
         self.assertFails(scenario, "the open event is cancelled")
 
     def test_a_charge_in_the_second_of_the_delivery_deadline(self) -> None:
@@ -990,11 +1108,11 @@ class LateAndEnd(Case):
         scenario = self.scenario(cap_of("60000000"))
         first = scenario.charge(scenario.open("2027-01-12T09:00:00Z"), "2027-01-12T10:00:00Z")
         second = scenario.charge(scenario.open("2027-01-12T10:30:00Z"), "2027-01-12T11:00:00Z")
-        scenario.event("silence", "registry", "2027-01-15T12:00:00Z", charge_hash=second["hash"])
+        scenario.event("silence", "registry", "2027-01-15T12:00:00Z", charge_hash=second["document_hash"])
         self.assertFails(scenario, "a silence record with an earlier deadline is due first")
         scenario.ledger.records.pop()
-        scenario.event("silence", "registry", "2027-01-15T12:00:00Z", charge_hash=first["hash"])
-        scenario.event("silence", "registry", "2027-01-15T12:00:00Z", charge_hash=second["hash"])
+        scenario.event("silence", "registry", "2027-01-15T12:00:00Z", charge_hash=first["document_hash"])
+        scenario.event("silence", "registry", "2027-01-15T12:00:00Z", charge_hash=second["document_hash"])
         self.assertPasses(scenario)
 
 
@@ -1104,12 +1222,24 @@ class Schema(unittest.TestCase):
         one_statement = changed(lambda t: t["rates"][0]["settle"].update(mode="statement"))
         verify.validate(one_statement, "terms")
 
-    def test_a_record_needs_the_order_number(self) -> None:
+    def test_the_members_of_a_registration(self) -> None:
         _, output = build.single_job()
-        record = copy.deepcopy(output["records"][0])
-        verify.validate(record, "record")
-        del record["registration"]["sequence"]
-        self.assertRefused(record, "record")
+        first, second = output["records"][:2]
+        verify.validate(first, "record")
+        verify.validate(second, "record")
+        self.assertNotIn("previous_hash", first["registration"])
+        self.assertIn("previous_hash", second["registration"])
+        for change in (
+            lambda r: r.pop("hash"),
+            lambda r: r.pop("registered_at"),
+            lambda r: r.pop("signature"),
+            lambda r: r.update(hash="AB" * 32),
+            lambda r: r.update(previous_hash="ab" * 31),
+            lambda r: r.update(sequence=2),
+        ):
+            record = copy.deepcopy(second)
+            change(record["registration"])
+            self.assertRefused(record, "record")
 
     def test_manifest_file_names(self) -> None:
         def manifest(name: str) -> dict:

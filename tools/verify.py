@@ -2,7 +2,9 @@
 """Check the records of one agreement against the OSA 0.1 working draft.
 
 The script reads `records.json` of each example folder, registers the records one by one as a
-registry does, and stops at the first record that the specification refuses.
+registry does, and stops at the first record that the specification refuses. The list `records`
+must be in the order of the chain of registrations: the registration of each record names the
+registration of the record before it.
 
 It does not check these things:
 - that a `scheduled_at` is an occurrence of the `schedule_rrule` of its service;
@@ -188,6 +190,7 @@ class Agreement:
         self.late: set[tuple] = set()
         self.ids: set = set()
         self.last_registered = None
+        self.registrations: list[str] = []
         self.dormancy_from = None
         self.dormant = False
         self.ended_at = None
@@ -252,7 +255,7 @@ class Agreement:
 
     # One record
 
-    def register(self, record: dict, index: int) -> None:
+    def register(self, record: dict) -> None:
         document = record.get("document") if isinstance(record, dict) else None
         known = isinstance(document, dict) and document.get("type") in ("terms", "charge", "event")
         require(known, "the record has no document of the type terms, charge or event")
@@ -260,12 +263,22 @@ class Agreement:
         validate(record, "record")
         check_moments(record)
         doc_hash = osa.document_hash(document)
-        require(record["hash"] == doc_hash, "the hash does not match the document")
+        require(record["document_hash"] == doc_hash, "document_hash does not match the document")
         require(doc_hash not in self.documents, "the document is registered two times")
 
         registration = record.get("registration")
         require(registration is not None, "the record has no registration")
-        require(registration["sequence"] == index, f"the order number is {registration['sequence']}, and {index} is the next number")
+        previous = registration.get("previous_hash")
+        if not self.registrations:
+            require(previous is None, "the first record of an agreement has no previous_hash in its registration")
+        else:
+            require(previous is not None, "the registration has no previous_hash, and only the first record of an agreement has none")
+            if previous != self.registrations[-1]:
+                known = previous in self.registrations
+                require(not known, "previous_hash names a record that a different record follows already")
+                raise Failure("previous_hash does not name the registration of the record before")
+        registration_hash = osa.registration_hash(doc_hash, registration["registered_at"], previous)
+        require(registration["hash"] == registration_hash, "the hash of the registration does not match the registration")
         moment = osa.parse_moment(registration["registered_at"])
         require(self.last_registered is None or moment >= self.last_registered, "registered_at is earlier than in the record before")
 
@@ -280,11 +293,10 @@ class Agreement:
         roles = [item["role"] for item in record["signatures"]]
         require(sorted(roles) == sorted(signers), f"the signers must be {signers}, one time each")
         for item in record["signatures"]:
-            valid = osa.signature_is_valid(public_key_of(item["role"], terms), item["signature"], doc_hash)
+            valid = osa.document_signature_is_valid(public_key_of(item["role"], terms), item["signature"], doc_hash)
             require(valid, f"the {item['role']} signature is not valid")
-        signed = osa.registration_hash(doc_hash, registration["sequence"], registration["registered_at"])
-        valid = osa.signature_is_valid(terms["registry"]["public_key"], registration["signature"], signed)
-        require(valid, "the registry signature is not valid")
+        valid = osa.registration_signature_is_valid(terms["registry"]["public_key"], registration["signature"], registration_hash)
+        require(valid, "the registration signature is not valid")
 
         if document["type"] == "terms":
             self.register_terms(document, doc_hash, moment)
@@ -303,6 +315,7 @@ class Agreement:
             self.register_event(document, doc_hash, moment)
         self.documents[doc_hash] = document
         self.last_registered = moment
+        self.registrations.append(registration_hash)
 
     # Terms
 
@@ -612,7 +625,7 @@ def check_folder(folder: pathlib.Path) -> int:
     agreement = Agreement()
     for index, record in enumerate(data["records"], start=1):
         try:
-            agreement.register(record, index)
+            agreement.register(record)
         except Failure as failure:
             raise Failure(f"record {index}: {failure}") from None
         except BAD_INPUT as error:

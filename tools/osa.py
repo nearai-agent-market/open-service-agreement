@@ -10,6 +10,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 KEY_PREFIX = "ed25519:"
+# The marker at the start of a signed message (section 3.2). It is not written in a record.
+DOCUMENT_MARKER = b"osa:document:"
+REGISTRATION_MARKER = b"osa:registration:"
 MAX_INTEGER = 2**53 - 1
 
 MOMENT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -68,8 +71,12 @@ def document_hash(document) -> str:
     return sha256_hex(canonical(document))
 
 
-def registration_hash(doc_hash: str, sequence: int, registered_at: str) -> str:
-    return document_hash({"hash": doc_hash, "registered_at": registered_at, "sequence": sequence})
+def registration_hash(doc_hash: str, registered_at: str, previous_hash: str | None = None) -> str:
+    """The hash of a registration. The first registration of an agreement has no `previous_hash`."""
+    members = {"document_hash": doc_hash, "registered_at": registered_at}
+    if previous_hash is not None:
+        members["previous_hash"] = previous_hash
+    return document_hash(members)
 
 
 def public_key_bytes(public_key: str) -> bytes:
@@ -87,11 +94,34 @@ def public_key_text(private_key: Ed25519PrivateKey) -> str:
     return KEY_PREFIX + b58encode(raw)
 
 
-def sign_hash(private_key: Ed25519PrivateKey, hex_hash: str) -> str:
-    return KEY_PREFIX + b58encode(private_key.sign(bytes.fromhex(hex_hash)))
+def signed_message(marker: bytes, hex_hash: str) -> bytes:
+    """The bytes that a signature covers: the marker, then the 32 bytes of the hash."""
+    return marker + bytes.fromhex(hex_hash)
 
 
-def signature_is_valid(public_key: str, signature: str, hex_hash: str) -> bool:
+def sign(private_key: Ed25519PrivateKey, message: bytes) -> str:
+    return KEY_PREFIX + b58encode(private_key.sign(message))
+
+
+def sign_document(private_key: Ed25519PrivateKey, doc_hash: str) -> str:
+    """The signature of a role under Terms, a Charge or an Event."""
+    return sign(private_key, signed_message(DOCUMENT_MARKER, doc_hash))
+
+
+def sign_registration(private_key: Ed25519PrivateKey, hex_hash: str) -> str:
+    """The signature of the registry in a registration. `hex_hash` is the registration hash."""
+    return sign(private_key, signed_message(REGISTRATION_MARKER, hex_hash))
+
+
+def document_signature_is_valid(public_key: str, signature: str, doc_hash: str) -> bool:
+    return signature_is_valid(public_key, signature, signed_message(DOCUMENT_MARKER, doc_hash))
+
+
+def registration_signature_is_valid(public_key: str, signature: str, hex_hash: str) -> bool:
+    return signature_is_valid(public_key, signature, signed_message(REGISTRATION_MARKER, hex_hash))
+
+
+def signature_is_valid(public_key: str, signature: str, message: bytes) -> bool:
     key = Ed25519PublicKey.from_public_bytes(public_key_bytes(public_key))
     if not signature.startswith(KEY_PREFIX):
         return False
@@ -99,7 +129,7 @@ def signature_is_valid(public_key: str, signature: str, hex_hash: str) -> bool:
     if len(signature_bytes) != 64:
         return False
     try:
-        key.verify(signature_bytes, bytes.fromhex(hex_hash))
+        key.verify(signature_bytes, message)
     except InvalidSignature:
         return False
     return True

@@ -64,7 +64,7 @@ OSA is a data format. It is not a template for a legal contract, and it does not
 | **client** | Orders the work, accepts or contests charges, pays. |
 | **provider** | Does the work, opens units of work, sends charges. |
 | **arbiter** | Decides a contested charge. The Terms name the arbiter. An agreement can have none. |
-| **registry** | Checks each document, gives it an order number, records the time it accepts the document, and signs that. Registers its own record when a deadline passes with no answer (7.5). The Terms name the registry. |
+| **registry** | Checks each document, records the time it accepts the document, links the record to the record before it in the agreement, and signs that. Registers its own record when a deadline passes with no answer (7.5). The Terms name the registry. |
 
 The arbiter and the registry can be the same organisation.
 
@@ -124,12 +124,13 @@ A document with its hash, its signatures and its registration is a **record**.
 ```json
 {
   "document": { "spec": "osa", "spec_version": "0.1", "type": "charge", "…": "…" },
-  "hash": "688db9428b3f739d7b8285d443dcdacf398b26de4a1bdc7f59625df18ded8fb4",
+  "document_hash": "688db9428b3f739d7b8285d443dcdacf398b26de4a1bdc7f59625df18ded8fb4",
   "signatures": [
     { "role": "provider", "signature": "ed25519:…" }
   ],
   "registration": {
-    "sequence": 3,
+    "hash": "01dba21b25ae6981f577d9e24f1a8fcbbb38a1efaf257510b490938aed3c5b07",
+    "previous_hash": "5084ee81c690aeaed8811b411707ac8df5ebe48ac2a17fddfbc2646c8f3483e0",
     "registered_at": "2027-01-12T13:40:05Z",
     "signature": "ed25519:…"
   }
@@ -138,21 +139,51 @@ A document with its hash, its signatures and its registration is a **record**.
 
 The hash, the signatures and the registration are not inside the document. The document is the signed part and it never changes.
 
-The encodings in 3.1 to 3.3 are provisional. See open issues [1](#12-open-issues) and 2.
+The encodings in 3.1 to 3.3 are provisional. See [open issue 1](#12-open-issues).
 
 ### 3.1 Hash
 
-The hash of a document is SHA-256 over the canonical form of the document. The canonical form is the JSON Canonicalization Scheme ([RFC 8785](#13-references)). The hash is written in lower-case hex.
+The hash of a document is SHA-256 over the canonical form of the document. The canonical form is the JSON Canonicalization Scheme ([RFC 8785](#13-references)). The hash is written in lower-case hex. A record has the hash of its document in the member `document_hash`.
 
-A document names another document by its hash: `terms_hash`, `charge_hash`, `event_hash`, `previous_hash`.
+A document names another document by its hash: `terms_hash`, `charge_hash`, `event_hash`, and `previous_hash` in Terms.
 
 ### 3.2 Signatures
 
-A signature is an Ed25519 signature ([RFC 8032](#13-references)). The signed message is the 32 bytes of the document hash.
+A signature is an Ed25519 signature ([RFC 8032](#13-references)).
 
 - A public key is written as `ed25519:` and the 32 bytes of the key in base58, which is 32 to 44 characters.
 - A signature is written as `ed25519:` and the 64 bytes of the signature in base58, which is 64 to 88 characters.
 - Base58 uses the alphabet `123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`.
+
+**The signed message.** The signed message is the ASCII bytes of a marker and then the 32 bytes of a hash. No byte is between the marker and the hash, and no byte is after the hash.
+
+| Signature | Marker | Hash | Length of the signed message |
+|---|---|---|---|
+| each signature of a role under Terms, a Charge or an Event | `osa:document:` | the document hash (3.1) | 13 + 32 = 45 bytes |
+| the signature of the registry in a registration (3.3) | `osa:registration:` | the registration hash (3.3) | 17 + 32 = 49 bytes |
+
+1. The marker is not written in a record. A hash in a record is the bare hash.
+2. The marker is added only when a signature is made and when a signature is checked.
+3. A marker has no version.
+4. A record of the registry (7.5) is an Event. The signature of the registry as the author of that Event uses `osa:document:`. The signature of the registry in the registration of that Event uses `osa:registration:`.
+
+[Section 11](#11-security-and-privacy) gives the cause of the marker.
+
+Example, with the Charge of [`examples/single-job`](../examples/single-job). Its document hash is `688db9428b3f739d7b8285d443dcdacf398b26de4a1bdc7f59625df18ded8fb4`. The provider signs these 45 bytes, written here in hex:
+
+```text
+6f73613a646f63756d656e743a688db9428b3f739d7b8285d443dcdacf398b26de4a1bdc7f59625df18ded8fb4
+```
+
+The first 13 bytes are the text `osa:document:`, and the other 32 bytes are the document hash. The registration hash of the same record is `01dba21b25ae6981f577d9e24f1a8fcbbb38a1efaf257510b490938aed3c5b07`. The registry signs these 49 bytes:
+
+```text
+6f73613a726567697374726174696f6e3a01dba21b25ae6981f577d9e24f1a8fcbbb38a1efaf257510b490938aed3c5b07
+```
+
+The first 17 bytes are the text `osa:registration:`.
+
+**The signer computes the hash.** A signer MUST compute the hash from the document and MUST NOT sign a hash that it received. A registry or a product that asks for a signature MUST send the document.
 
 | Document | Signatures that it MUST have |
 |---|---|
@@ -171,25 +202,56 @@ A document takes effect when the registry named in the Terms registers it.
 To register a document, the registry:
 
 1. checks the document against this specification ([section 9](#9-the-registry));
-2. sets `sequence` to the next order number of the agreement;
-3. sets `registered_at` to the current time of its own clock;
-4. signs the registration. The signed message is the 32 bytes of the SHA-256 hash of the canonical form of `{"hash": <document hash>, "registered_at": <registered_at>, "sequence": <sequence>}`. The key is `registry.public_key` in the Terms.
+2. sets `registered_at` to the current time of its own clock;
+3. sets `previous_hash` to the registration hash of the last record of the agreement. The first record of an agreement has no record before it, and its registration has no `previous_hash`;
+4. computes the registration hash and writes it in `hash`;
+5. signs the registration. The signed message is the ASCII bytes of `osa:registration:` and then the 32 bytes of the registration hash (3.2). The key is `registry.public_key` in the Terms.
 
-| Member | Type | Meaning |
-|---|---|---|
-| `sequence` | number | The order number of the record in its agreement. |
-| `registered_at` | moment | The time on the clock of the registry when it registered the document. |
-| `signature` | string | The signature of the registry, written as in 3.2. |
+| Member | Type | Required | Meaning |
+|---|---|---|---|
+| `hash` | hash | yes | The registration hash. |
+| `previous_hash` | hash | each record but the first | The registration hash of the record before this one in the same agreement. |
+| `registered_at` | moment | yes | The time on the clock of the registry when it registered the document. |
+| `signature` | string | yes | The signature of the registry. The signed message is `osa:registration:` and then the registration hash. It is written as in 3.2. |
 
-**The order number.** Each agreement has one counter. The first record of the agreement is Terms version 1, and it has the number 1. Each later record of the agreement, of any type, has the number of the record before it plus 1. No number is left out, and no number is used two times. The registry gives the numbers in the order in which it accepts the documents.
+**The registration hash.** The registration hash is SHA-256 over the canonical form (3.1) of an object with these members and no other member. It is written in lower-case hex.
 
-The `registered_at` of a record MUST NOT be earlier than the `registered_at` of the record before it. Two records can have the same `registered_at`. The order number gives their order.
+| Member | Value |
+|---|---|
+| `document_hash` | The `document_hash` of the record (3.1). |
+| `previous_hash` | The `previous_hash` of the registration. This member is absent when the registration has none. |
+| `registered_at` | The `registered_at` of the registration. |
 
-The order number is in the registration, not in the document. The author of a document does not know the number when it signs, and a document names another document only by its hash.
+Example, with the first two records of [`examples/single-job`](../examples/single-job). The first record is Terms version 1. No record is before it, so the registry hashes this text:
 
-Where this text says that a document is registered before or after another document, it means the order of the numbers.
+```text
+{"document_hash":"2cf7f8444cfdb612f8272f0a33a08dd8659af371d1e6d59a055f381035beb2b7","registered_at":"2027-01-11T07:50:03Z"}
+```
 
-Two registrations with the same `sequence` in one agreement and with different document hashes, each with a valid signature of the registry, are proof that the registry broke this rule.
+The result is `bb857dafaef6265487f4c5f37faa81f6456d31431242abab897715e5ed57b9d9`. It is the `hash` of the first registration. The second record is the `open` event. Its `previous_hash` is the `hash` of the first registration, and the registry hashes this text:
+
+```text
+{"document_hash":"645015fc75a77636d6de76bacaa8d92032512f84fa502289889a17ad5441d930","previous_hash":"bb857dafaef6265487f4c5f37faa81f6456d31431242abab897715e5ed57b9d9","registered_at":"2027-01-11T08:06:01Z"}
+```
+
+The result is `5084ee81c690aeaed8811b411707ac8df5ebe48ac2a17fddfbc2646c8f3483e0`. The third record names this value in its `previous_hash`.
+
+**The chain.** The registrations of an agreement make one chain:
+
+1. The first record of an agreement is Terms version 1. Its registration has no `previous_hash`.
+2. The registration of each later record, of any type, has a `previous_hash`. It names exactly one record: the record that was the last record of the agreement when the registry registered this one.
+3. One record at most names a given record. The chain has no branch.
+4. The `registered_at` of a record MUST NOT be earlier than the `registered_at` of the record that it names. Two records can have the same `registered_at`. The chain gives their order.
+
+The order of the records of an agreement is the order of this chain, from the first record. Where this text says that a document is registered before or after a different document, it means the order of the chain.
+
+A registration hash is computed from the registration hash before it. Thus it depends on all the earlier records of the agreement. A change to a record changes the registration hash of that record and of every later record.
+
+The member `hash` lets a person follow the chain by eye: the `previous_hash` of a registration is the `hash` of the registration before it. A reader that checks the records MUST compute each registration hash again and MUST refuse a registration whose `hash` is different.
+
+The registration names the record before it. The document does not, because the author does not know the last record of the agreement when it signs. A document names another document only by its hash (3.1). The `previous_hash` of a registration is not the `previous_hash` of Terms (5.1): the first names a registration, and the second names a version of the Terms.
+
+**Proof against the registry.** Two registrations of one agreement that have valid signatures of the registry, different registration hashes and the same `previous_hash` are proof that the registry broke rule 3. Two registrations of one agreement that have valid signatures of the registry, different registration hashes and no `previous_hash` are the same proof: the agreement then has two first records.
 
 **A deadline that a document starts counts from the registration time of that document.** The member `issued_at` in a Charge or an Event is the word of its author. It gives information and it starts no deadline. The other deadlines start at a moment that the Terms give, such as a scheduled moment or the end of a statement period (8.3).
 
@@ -710,9 +772,9 @@ The registry MUST:
 3. check every hash that the document points to: the target is registered and belongs to the same agreement;
 4. run the checks of the type: 5.1 and 5.9 for Terms, 6.4 for a Charge, 7.2 to 7.4 for an Event;
 5. refuse a document that fails a check, and register nothing of it;
-6. register an accepted document: give it the next order number of the agreement, record `registered_at` and sign both (3.3);
+6. register an accepted document: record `registered_at`, name the registration of the last record of the agreement in `previous_hash`, compute the registration hash and sign it (3.3);
 7. register its own record when a deadline passes with no answer, before any other document of the agreement (7.5);
-8. keep the records in the order of registration;
+8. keep the records in the order of the chain (3.3);
 9. give each party of the agreement every record of the agreement.
 
 The registry is responsible for its speed and for its honesty. The client and the provider select the registry when they sign the Terms ([section 11](#11-security-and-privacy)).
@@ -734,10 +796,10 @@ A fee of a registry or a marketplace is not a member of the Terms. A registry ca
 
 ## 11. Security and privacy
 
-- **The signature covers a bare hash.** A key that also signs other things can be asked to sign 32 bytes that are an OSA hash. A prefix that marks the purpose of the signature is necessary before real use. See open issue 2.
+- **A signature has a marker.** A signature over 32 bare bytes can also be a valid signature for a different system that signs a 32-byte hash. The signed message thus starts with `osa:document:` or `osa:registration:` (3.2), and a signature for a document is not a valid signature for a registration. A signer computes the hash from the document, so that no one can give it a hash of unknown content to sign. The marker does not protect a key that signs any bytes that a different system gives to it.
 - **No key rotation.** The keys of the parties are fixed for all versions of an agreement. A party that loses its key cannot sign under the agreement. A stolen key signs valid documents.
-- **The registry sets the time and the order.** Deadlines count from `registered_at`, not from the clock of a party, and the order of the records is the order of the numbers that the registry gives. A registry can delay a document, hold it or refuse it, and it can register its own record late. This is not a defect of the format. The registry is responsible for its speed and for its honesty, and the client and the provider select the registry when they sign the Terms. No rule extends a deadline when the registry is slow or not available.
-- **What the registry cannot do.** It cannot make a document of a party, because it does not have the party's key. Its own signature ties it to each order number and each time that it recorded: two registrations with the same number in one agreement and with different documents are proof against it. Each party SHOULD keep its copies of all records.
+- **The registry sets the time and the order.** Deadlines count from `registered_at`, not from the clock of a party, and the order of the records is the order of the chain that the registry builds (3.3). A registry can delay a document, hold it or refuse it, and it can register its own record late. This is not a defect of the format. The registry is responsible for its speed and for its honesty, and the client and the provider select the registry when they sign the Terms. No rule extends a deadline when the registry is slow or not available.
+- **What the registry cannot do.** It cannot make a document of a party, because it does not have the party's key. Its own signature ties it to each registration hash, and thus to the time that it recorded and to all the records before it. When the registry changes a record, or puts a record in or takes a record out before the end of the chain, the new chain and a copy of the old chain have two registrations with different registration hashes and the same `previous_hash`, or two first registrations. That is proof against the registry (3.3). Each party SHOULD keep its copies of all records.
 - **Time zone data.** Calendar units and schedules are computed with the IANA time zone database (2.4). A new release of the database can change the rules of a zone for a future date. Two implementations with different releases can then compute different deadlines from the same documents. This draft does not say which release applies. This is a known limit. An agreement with `UTC` as its `term.timezone` does not have it.
 - **Replay.** `terms_hash` in every Charge and Event ties the signature to one exact Terms version. The ids make a repeated document harmless (3.4).
 - **Unknown members.** A document with an unknown member is refused. A signed document can therefore not carry a meaning that one side reads and the other side ignores. Data in `extensions` is signed too, and the layer that defines it says what it means.
@@ -748,9 +810,9 @@ A fee of a registry or a marketplace is not a member of the Terms. A registry ca
 
 The text above is the current draft. These points are not final, and several of them can change the bytes that are hashed and signed. A closed issue keeps its number, because other text names the issues by number.
 
-1. **Encoding of hashes, keys and signatures.** The draft uses hex for hashes and `ed25519:` with base58 for keys and signatures, and signs the hash. The alternative is JWS with a detached payload over the canonical form, which also allows other key types.
-2. **Purpose prefix for signatures.** A signature over a bare hash is not safe with a key that signs other data. Wallet standards for signed messages add a prefix for this reason.
-3. **Order number in the registration.** Closed on 15 December 2026. The registration has the member `sequence` (3.3).
+1. **Encoding of hashes, keys and signatures.** The draft uses hex for hashes and `ed25519:` with base58 for keys and signatures, and signs a marker and the hash. The alternative is JWS with a detached payload over the canonical form, which also allows other key types.
+2. **Purpose prefix for signatures.** Closed on 15 December 2026. The signed message starts with a marker: `osa:document:` for a document and `osa:registration:` for a registration (3.2).
+3. **Order of the records in the registration.** Closed on 15 December 2026. The registration names the registration before it in the member `previous_hash`, and the registrations of an agreement make one chain (3.3).
 4. **When an `open` event is necessary.** Closed on 15 December 2026. Each Charge names an `open` event, and the `open` event of a scheduled unit names the unit in `scheduled_at` (6.3, 7.4).
 5. **How an Event names a statement.** A statement has no hash. Candidates: the members `service` and `statement_at` (the moment the period closed) in the Event, or the `event_hash` of the `open` event of that period. The same question applies to the `silence` record of a statement.
 6. **Cancel of one late unit by the client.** In this draft only the provider cancels. A client that does not want one late unit contests its charge or ends the agreement.

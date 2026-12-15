@@ -41,24 +41,34 @@ class Ledger:
     def header(self, doc_type: str) -> dict:
         return {"spec": "osa", "spec_version": "0.1", "type": doc_type, "agreement_id": self.agreement_id}
 
-    def record(self, document: dict, registered_at: str, sequence: int, roles: list[str] | None = None) -> dict:
+    def registration(self, doc_hash: str, registered_at: str, previous_hash: str | None) -> dict:
+        """Sign a registration. `previous_hash` is None for the first record of the agreement."""
+        registration_hash = osa.registration_hash(doc_hash, registered_at, previous_hash)
+        registration = {"hash": registration_hash}
+        if previous_hash is not None:
+            registration["previous_hash"] = previous_hash
+        registration["registered_at"] = registered_at
+        registration["signature"] = osa.sign_registration(self.keys["registry"], registration_hash)
+        return registration
+
+    def record(self, document: dict, registered_at: str, previous_hash: str | None, roles: list[str] | None = None) -> dict:
         """Sign a document and its registration. The record is not added to the ledger."""
         doc_hash = osa.document_hash(document)
         roles = roles or SIGNERS.get(document["type"]) or [document["issued_by"]]
         return {
             "document": document,
-            "hash": doc_hash,
-            "signatures": [{"role": role, "signature": osa.sign_hash(self.keys[role], doc_hash)} for role in roles],
-            "registration": {
-                "sequence": sequence,
-                "registered_at": registered_at,
-                "signature": osa.sign_hash(self.keys["registry"], osa.registration_hash(doc_hash, sequence, registered_at)),
-            },
+            "document_hash": doc_hash,
+            "signatures": [{"role": role, "signature": osa.sign_document(self.keys[role], doc_hash)} for role in roles],
+            "registration": self.registration(doc_hash, registered_at, previous_hash),
         }
 
+    def last_hash(self) -> str | None:
+        """The registration hash of the last record, or None when the ledger has no record."""
+        return self.records[-1]["registration"]["hash"] if self.records else None
+
     def register(self, document: dict, registered_at: str, roles: list[str] | None = None) -> dict:
-        """Give the document the next order number of the agreement and add the record."""
-        record = self.record(document, registered_at, len(self.records) + 1, roles)
+        """Add the record to the end of the chain: its registration names the last registration."""
+        record = self.record(document, registered_at, self.last_hash(), roles)
         self.records.append(record)
         return record
 
@@ -117,7 +127,7 @@ def audit_job(folder: pathlib.Path, agreement_id: str, open_id: str, charge_id: 
         {
             **ledger.header("event"),
             "event_id": open_id,
-            "terms_hash": terms["hash"],
+            "terms_hash": terms["document_hash"],
             "kind": "open",
             "issued_by": "provider",
             "issued_at": "2027-01-11T08:06:00Z",
@@ -137,11 +147,11 @@ def audit_job(folder: pathlib.Path, agreement_id: str, open_id: str, charge_id: 
         {
             **ledger.header("charge"),
             "charge_id": charge_id,
-            "terms_hash": terms["hash"],
+            "terms_hash": terms["document_hash"],
             "service": "site_audit",
             "quantity": 1,
             "amount": "15000000",
-            "event_hash": open_event["hash"],
+            "event_hash": open_event["document_hash"],
             "delivery_hash": delivery_hash,
             "issued_at": "2027-01-12T13:40:00Z",
             "extensions": {},
@@ -164,11 +174,11 @@ def single_job() -> tuple[pathlib.Path, dict]:
         {
             **ledger.header("event"),
             "event_id": "e2d3c4b5-a697-4887-b6a5-d4c3b2a1f0e9",
-            "terms_hash": terms["hash"],
+            "terms_hash": terms["document_hash"],
             "kind": "accept",
             "issued_by": "client",
             "issued_at": "2027-01-13T07:15:00Z",
-            "charge_hash": charge["hash"],
+            "charge_hash": charge["document_hash"],
             "extensions": {},
         },
         "2027-01-13T07:15:02Z",
@@ -189,11 +199,11 @@ def silent_acceptance() -> tuple[pathlib.Path, dict]:
         {
             **ledger.header("event"),
             "event_id": "d6f8a0b2-4c6e-4a8c-9e1f-3b5d7f9a1c3e",
-            "terms_hash": terms["hash"],
+            "terms_hash": terms["document_hash"],
             "kind": "silence",
             "issued_by": "registry",
             "issued_at": "2027-01-15T13:40:05Z",
-            "charge_hash": charge["hash"],
+            "charge_hash": charge["document_hash"],
             "extensions": {},
         },
         "2027-01-15T13:40:05Z",
@@ -206,10 +216,10 @@ def main() -> None:
         folder, output = build()
         (folder / "records.json").write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(folder.name)
-        for record in output["records"]:
+        for position, record in enumerate(output["records"], start=1):
             document = record["document"]
             name = document.get("kind") or document["type"]
-            print(f"  {record['registration']['sequence']}  {name:8}{record['hash']}")
+            print(f"  {position}  {name:8}{record['document_hash']}")
 
 
 if __name__ == "__main__":

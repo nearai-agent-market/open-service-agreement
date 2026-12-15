@@ -18,7 +18,7 @@ An agreement is a set of documents of three types. No document changes after it 
 | **Charge** | the provider | A claim for finished work: the service, the amount, the hash of the result. |
 | **Event** | one party, the arbiter or the registry | A statement: the work starts, a charge is accepted or contested, a deadline passed with no answer, the agreement ends. |
 
-A fourth role, the **registry**, checks each document, gives it an order number, records the time and signs that. Deadlines count from the time of the registry, not from the clock of a party. When a deadline passes with no answer, the registry registers its own record, so that silence is also a document.
+A fourth role, the **registry**, checks each document, records the time, links the record to the record before it and signs that. The records of an agreement thus make one chain. Deadlines count from the time of the registry, not from the clock of a party. When a deadline passes with no answer, the registry registers its own record, so that silence is also a document.
 
 One job with no dispute takes four documents:
 
@@ -97,13 +97,13 @@ python3 -m venv .venv
 .venv/bin/python -m unittest discover -s tools
 ```
 
-The first script reads the records of each example in the order of registration and applies the rules of the specification, as a registry does. It stops at the first record that breaks a rule and prints `FAIL` with the cause. The second command runs the tests: record sets that the script must accept, and record sets with one error each that it must refuse.
+The first script reads the records of each example in the order of the file, which must be the order of the chain of registrations, and applies the rules of the specification, as a registry does. It stops at the first record that breaks a rule and prints `FAIL` with the cause. The second command runs the tests: record sets that the script must accept, and record sets with one error each that it must refuse.
 
 The script checks these things:
 
 - the JSON profile: no member written two times, no fraction, no `null`, and each document, record and manifest against the schema;
-- every hash, every signature and the signers of each document type;
-- the registration: the order numbers 1, 2, 3 with no gap, times that do not go back, and the signature of the registry over the hash, the number and the time;
+- every hash, every signature with its marker (`osa:document:` or `osa:registration:`) and the signers of each document type;
+- the registration: the first record names no record, each later record names the registration of the record before it in `previous_hash`, the `hash` of each registration is the value that the script computes again, the times do not go back, and the signature of the registry covers `osa:registration:` and the registration hash;
 - the Terms versions: the chain of `previous_hash`, the members that cannot change, the times in sections 5.1 and 5.9;
 - each Charge: its `open` event, its `terms_hash`, the amount, and the limits of its service and of the agreement (`charge_cap`, `period_caps`, `total_cap`) with the counted amounts of section 8.2;
 - each `open` event: `scheduled_at` for a service with a schedule, one `open` event for a scheduled unit and for a statement period, one charge at a time in mode `acceptance`;

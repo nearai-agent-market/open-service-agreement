@@ -6,7 +6,7 @@ In all four, the registry is also the product where the two parties meet. It bui
 
 All times are written in UTC. In flows 1 and 3, `term.timezone` is `Europe/Kyiv`, as in the example records. In flows 2 and 4 it is `UTC`. No clock changes in the weeks of these flows, so each day has 24 hours. Amounts are in USDC with 6 decimals, so `"15000000"` is 15 USDC.
 
-In each flow the provider registers an `open` event before the charges for the work, and each Charge names its `open` event by `event_hash`. The registry gives each record the next order number of the agreement. When a deadline passes with no answer, the registry registers its own record. See sections 3.3, 7.4 and 7.5 of the [specification](../spec/osa-0.1.md).
+In each flow the provider registers an `open` event before the charges for the work, and each Charge names its `open` event by `event_hash`. The registration of each record names the registration of the record before it, so the records of an agreement make one chain. When a deadline passes with no answer, the registry registers its own record. See sections 3.3, 7.4 and 7.5 of the [specification](../spec/osa-0.1.md).
 
 - [1. One job](#1-one-job)
 - [2. A weekly job](#2-a-weekly-job)
@@ -45,7 +45,7 @@ sequenceDiagram
 | 6 | Charge | provider | the Terms, the `open` event by `event_hash`, the delivery by `delivery_hash` |
 | 8 | Event `accept` | client | the Terms, the Charge by `charge_hash` |
 
-The registry numbers the four records 1 to 4. The records of this flow, with real hashes and signatures, are in [`examples/single-job`](../examples/single-job).
+The four records make one chain: the registration of the Terms names no record, and each later registration names the registration before it in `previous_hash`. The records of this flow, with real hashes and signatures, are in [`examples/single-job`](../examples/single-job).
 
 If the client does not answer before Friday 13:40:05, step 8 does not occur. The registry registers its own Event `silence` at that moment. It points to the Charge by `charge_hash`, and the charge is accepted because `on_silence` is `accept`. The records of that case are in [`examples/silent-acceptance`](../examples/silent-acceptance).
 
@@ -55,6 +55,8 @@ If the client does not answer before Friday 13:40:05, step 8 does not occur. The
 | 2 | Event `open` | provider | Mon 08:06:01 |
 | 3 | Charge | provider | Tue 13:40:05 |
 | 4 | Event `silence` | registry | Fri 13:40:05 |
+
+The column Record is the position of the record, counted along the chain from the first record. It is not a member of the record.
 
 ## 2. A weekly job
 
