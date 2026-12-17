@@ -2,6 +2,11 @@
 
 ## 0.1, working draft
 
+### 2026-12-17
+
+- The repository moved to `github.com/nearai-agent-market/open-service-agreement`. The old address, `github.com/open-service-agreement/spec`, redirects to the new one.
+- The `$id` of the schema has the new address. No other part of the schema changed, and no record changed.
+
 ### 2026-12-15
 
 These changes break the records of 14 December: a record has `document_hash` in place of `hash`, each role in Terms has a method, a signature is in a proof and covers a marker, the registration has new members and a new signed message, and a Charge needs `event_hash`.
